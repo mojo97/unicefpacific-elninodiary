@@ -855,12 +855,14 @@ function renderPlanAgeCard(kind, label, count, total, groups) {
 }
 
 function fitFundingLabels(chart) {
-  chart.querySelectorAll(".funding-country-row").forEach(row => {
-    for (const field of ["received","gap"]) {
-      const segment = row.querySelector(`.funding-segment.funding-${field}`);
-      const label = segment?.firstElementChild;
-      row.classList.toggle(`funding-${field}-inside`, Boolean(label && segment.clientWidth >= label.offsetWidth + 12));
-    }
+  chart.querySelectorAll(".funding-segment").forEach(segment => {
+    const [fullLabel, amountOnly] = segment.children;
+    const available = segment.clientWidth - 12;
+    const fullFits = fullLabel.offsetWidth <= available;
+    const amountFits = amountOnly.offsetWidth <= available;
+
+    fullLabel.style.visibility = fullFits ? "visible" : "hidden";
+    amountOnly.style.visibility = !fullFits && amountFits ? "visible" : "hidden";
   });
 }
 
@@ -876,34 +878,104 @@ function summarizeCountryFunding(rows) {
 
 function renderCountryFunding() {
   const country = $("plan-country-filter").value;
-  const rows = countryFunding.rows.filter(row => !country || sameCountry(row.country,country));
+  const rows = countryFunding.rows.filter(
+    row => !country || sameCountry(row.country, country)
+  );
   const money = value => value === null ? "Not reported" : fmtUSD.format(value);
-  const {sums,total: denominator,complete} = summarizeCountryFunding(rows);
-  const percent = new Intl.NumberFormat("en",{style:"percent",maximumFractionDigits:1});
-  const cards = [["received","Funding received"],["gap","Funding gap"]].map(([field,label]) => {
-    const {amount} = sums[field];
-    const share = complete && denominator > 0 ? percent.format(amount / denominator) : "—";
-    const note = !rows.length ? "No funding rows" : !complete ? "Incomplete funding data" : denominator === 0 ? "No funding to compare" : "of received + gap";
-    return `<article class="plan-kpi plan-funding-kpi plan-funding-${field}"><span>${label}</span><strong>${share}</strong><small>${amount === null ? "Not reported" : `${money(amount)} USD`}</small><small>${note}</small></article>`;
+  const { sums, total: denominator, complete } = summarizeCountryFunding(rows);
+  const percent = new Intl.NumberFormat("en", {
+    style: "percent",
+    maximumFractionDigits: 1
+  });
+
+  const cards = [
+    ["received", "Funding received"],
+    ["gap", "Funding gap"]
+  ].map(([field, label]) => {
+    const { amount } = sums[field];
+    const share = complete && denominator > 0
+      ? percent.format(amount / denominator)
+      : "—";
+    const note = !rows.length ? "No funding rows"
+      : !complete ? "Incomplete funding data"
+      : denominator === 0 ? "No funding to compare"
+      : "of received + gap";
+
+    return `<article class="plan-kpi plan-funding-kpi plan-funding-${field}">
+      <span>${label}</span>
+      <strong>${share}</strong>
+      <small>${amount === null ? "Not reported" : `${money(amount)} USD`}</small>
+      <small>${note}</small>
+    </article>`;
   }).join("");
-  $("country-funding-scope").textContent = `${country || "All countries"} · USD · Country filter only. Percentages use received plus gap from the funding update.`;
-  $("country-funding-warning").textContent = countryFunding.duplicates ? `${countryFunding.duplicates} countries with duplicate funding rows were excluded.` : "";
+
+  $("country-funding-scope").textContent =
+    `${country || "All countries"} · USD · Country filter only. Bar percentages use each country's received funding plus its funding gap.`;
+
+  $("country-funding-warning").textContent = countryFunding.duplicates
+    ? `${countryFunding.duplicates} countries with duplicate funding rows were excluded.`
+    : "";
+
   const total = row => (row.received ?? 0) + (row.gap ?? 0);
-  const max = Math.max(1,...rows.map(total));
-  rows.sort((a,b) => total(b) - total(a) || a.country.localeCompare(b.country));
+  const max = Math.max(1, ...rows.map(total));
+  rows.sort((a, b) => total(b) - total(a) || a.country.localeCompare(b.country));
+
   const chart = $("country-funding-bars");
   $("funding-tooltip").hidden = true;
+
   chart.innerHTML = rows.length ? rows.map(row => {
-    const detail = (label,value) => `${row.country} · ${label}: ${value === null ? "Not reported" : money(value) + " USD"}`;
-    const segment = (field,label,value) => value > 0
-      ? `<button type="button" class="funding-segment funding-${field}" style="width:${value / max * 100}%" aria-label="${escapeHtml(detail(label,value))}" data-funding-tip="${escapeHtml(detail(label,value))}"><span aria-hidden="true">${money(value)}</span></button>`
-      : "";
-    const missing = [["Received",row.received],["Funding gap",row.gap]].filter(([,value]) => !(value > 0));
+    const countryTotal = total(row);
+    const share = value =>
+      value !== null &&
+      row.received !== null &&
+      row.gap !== null &&
+      countryTotal > 0
+        ? ` (${percent.format(value / countryTotal)})`
+        : "";
+
+    const detail = (label, value) =>
+      `${row.country} · ${label}: ${
+        value === null ? "Not reported" : `${money(value)} USD${share(value)}`
+      }`;
+
+    const segment = (field, label, value) => {
+      if (!(value > 0)) return "";
+
+      const tooltip = escapeHtml(detail(label, value));
+      return `<button type="button" class="funding-segment funding-${field}"
+        style="width:${value / max * 100}%"
+        aria-label="${tooltip}" data-funding-tip="${tooltip}">
+        <span aria-hidden="true">${money(value)}${share(value)}</span>
+        <span aria-hidden="true">${money(value)}</span>
+      </button>`;
+    };
+
+    const missing = [
+      ["Received", row.received],
+      ["Funding gap", row.gap]
+    ].filter(([, value]) => !(value > 0));
+
+    const countryTip = escapeHtml(
+      missing.map(([label, value]) => detail(label, value)).join("; ")
+    );
     const countryLabel = missing.length
-      ? `<button type="button" class="funding-country-name" aria-label="${escapeHtml(missing.map(([label,value]) => detail(label,value)).join("; "))}" data-funding-tip="${escapeHtml(missing.map(([label,value]) => detail(label,value)).join("; "))}">${escapeHtml(row.country)}</button>`
+      ? `<button type="button" class="funding-country-name"
+          aria-label="${countryTip}" data-funding-tip="${countryTip}">
+          ${escapeHtml(row.country)}
+        </button>`
       : `<b>${escapeHtml(row.country)}</b>`;
-    return `<div class="funding-country-row">${countryLabel}<div class="funding-stack">${segment("received","Received",row.received)}${segment("gap","Funding gap",row.gap)}</div></div>`;
-  }).join("") : `<div class="empty-state">${escapeHtml(countryFundingStatus || "No country funding rows for this selection.")}</div>`;
+
+    return `<div class="funding-country-row">
+      ${countryLabel}
+      <div class="funding-stack">
+        ${segment("received", "Received", row.received)}
+        ${segment("gap", "Funding gap", row.gap)}
+      </div>
+    </div>`;
+  }).join("") : `<div class="empty-state">${
+    escapeHtml(countryFundingStatus || "No country funding rows for this selection.")
+  }</div>`;
+
   fitFundingLabels(chart);
   return cards;
 }
