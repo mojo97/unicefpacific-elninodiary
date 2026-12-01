@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261201-33">
+  <link rel="stylesheet" href="styles.css?v=20261201-34">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -103,13 +103,13 @@
         <label><span>Funding</span><select id="plan-funding-filter"><option value="">All records</option><option value="reported">Funding reported</option><option value="missing">Funding not reported</option></select></label>
         <button id="plan-clear-filters" class="clear-button" type="button">Clear</button>
       </section>
-      <div class="plan-kpi-grid" id="plan-kpis"></div>
+      <div class="plan-kpi-scroll" tabindex="0" role="region" aria-label="Response plan summary cards"><div class="plan-kpi-grid" id="plan-kpis"></div></div>
       <p class="plan-age-note" id="plan-age-note" aria-live="polite"></p>
       <section class="plan-chart-card funding-update" aria-labelledby="funding-update-title">
         <p class="section-kicker">COUNTRY FUNDING UPDATE</p>
         <h3 id="funding-update-title">Funding received vs. gap by country</h3>
         <p class="funding-update-note" id="country-funding-scope"></p>
-        <div class="funding-legend" aria-label="Chart legend"><span>Received</span><span>Funding gap</span><span class="funding-legend-note">N/R = not reported</span></div>
+        <div class="funding-legend" aria-label="Chart legend"><span>Received</span><span>Funding gap</span></div>
         <p class="funding-update-note" id="country-funding-warning" aria-live="polite"></p>
         <div id="country-funding-bars" class="funding-country-bars">Connecting to the country funding update…</div>
       </section>
@@ -164,6 +164,7 @@
   <script src="config.js?v=20261201-32"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script src="app.js?v=20261201-33"></script>
+  <div id="funding-tooltip" class="funding-tooltip" aria-hidden="true" hidden></div>
+  <script src="app.js?v=20261201-34"></script>
 </body>
 </html>

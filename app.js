@@ -892,10 +892,17 @@ function renderCountryFunding() {
   const max = Math.max(1,...rows.map(total));
   rows.sort((a,b) => total(b) - total(a) || a.country.localeCompare(b.country));
   const chart = $("country-funding-bars");
+  $("funding-tooltip").hidden = true;
   chart.innerHTML = rows.length ? rows.map(row => {
-    const segment = (field,value) => value > 0 ? `<span class="funding-segment funding-${field}" style="width:${value / max * 100}%"><span>${money(value)}</span></span>` : "";
-    const outside = (field,label) => `<span class="funding-value funding-value-${field}"><span class="funding-sr-only">${label}: </span>${row[field] === null ? "N/R" : money(row[field])}</span>`;
-    return `<div class="funding-country-row"><b>${escapeHtml(row.country)}</b><div class="funding-stack" aria-hidden="true">${segment("received",row.received)}${segment("gap",row.gap)}</div><div class="funding-country-values">${outside("received","Received")}${outside("gap","Gap")}</div></div>`;
+    const detail = (label,value) => `${row.country} · ${label}: ${value === null ? "Not reported" : money(value) + " USD"}`;
+    const segment = (field,label,value) => value > 0
+      ? `<button type="button" class="funding-segment funding-${field}" style="width:${value / max * 100}%" aria-label="${escapeHtml(detail(label,value))}" data-funding-tip="${escapeHtml(detail(label,value))}"><span aria-hidden="true">${money(value)}</span></button>`
+      : "";
+    const missing = [["Received",row.received],["Funding gap",row.gap]].filter(([,value]) => !(value > 0));
+    const countryLabel = missing.length
+      ? `<button type="button" class="funding-country-name" aria-label="${escapeHtml(missing.map(([label,value]) => detail(label,value)).join("; "))}" data-funding-tip="${escapeHtml(missing.map(([label,value]) => detail(label,value)).join("; "))}">${escapeHtml(row.country)}</button>`
+      : `<b>${escapeHtml(row.country)}</b>`;
+    return `<div class="funding-country-row">${countryLabel}<div class="funding-stack">${segment("received","Received",row.received)}${segment("gap","Funding gap",row.gap)}</div></div>`;
   }).join("") : `<div class="empty-state">${escapeHtml(countryFundingStatus || "No country funding rows for this selection.")}</div>`;
   fitFundingLabels(chart);
   return cards;
@@ -1128,8 +1135,37 @@ document.body.addEventListener("click",e=>{
   if(target) openDetail(target.dataset.entry);
 });
 
+const fundingChart = $("country-funding-bars");
+const fundingTooltip = $("funding-tooltip");
+let fundingTipTarget = null;
+function hideFundingTooltip() {
+  fundingTooltip.hidden = true;
+  fundingTipTarget = null;
+}
+function showFundingTooltip(event) {
+  const target = event.target.closest("[data-funding-tip]");
+  if (!target || target === fundingTipTarget && !fundingTooltip.hidden) return;
+  fundingTipTarget = target;
+  fundingTooltip.textContent = target.dataset.fundingTip;
+  fundingTooltip.hidden = false;
+  const bounds = target.getBoundingClientRect();
+  const width = fundingTooltip.offsetWidth, height = fundingTooltip.offsetHeight;
+  const left = Math.max(8,Math.min(window.innerWidth - width - 8,bounds.left + (bounds.width - width) / 2));
+  const top = bounds.top >= height + 12 ? bounds.top - height - 7 : bounds.bottom + 7;
+  fundingTooltip.style.left = `${left}px`;
+  fundingTooltip.style.top = `${top}px`;
+}
+fundingChart.addEventListener("pointerover",showFundingTooltip);
+fundingChart.addEventListener("focusin",showFundingTooltip);
+fundingChart.addEventListener("click",showFundingTooltip);
+fundingChart.addEventListener("pointerout",event => {
+  if (fundingTipTarget && !fundingTipTarget.contains(event.relatedTarget) && document.activeElement !== fundingTipTarget) hideFundingTooltip();
+});
+fundingChart.addEventListener("focusout",hideFundingTooltip);
+fundingChart.addEventListener("keydown",event => { if (event.key === "Escape") hideFundingTooltip(); });
+window.addEventListener("scroll",hideFundingTooltip,{passive:true,capture:true});
+window.addEventListener("resize",hideFundingTooltip);
 if (typeof ResizeObserver !== "undefined") {
-  const fundingChart = $("country-funding-bars");
   new ResizeObserver(() => fitFundingLabels(fundingChart)).observe(fundingChart);
 }
 loadViewerCount();
