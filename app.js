@@ -854,28 +854,55 @@ function renderPlanAgeCard(kind, label, count, total, groups) {
   return `<article class="plan-kpi plan-age-card plan-age-${kind}"><span>${label}</span><strong>${planAgePercent(count,total)}</strong><small>${note}</small><div class="plan-age-breakdown"><p>Share of ${kind} with sex reported</p><div class="plan-age-split">${breakdown}</div></div></article>`;
 }
 
+function fitFundingLabels(chart) {
+  chart.querySelectorAll(".funding-country-row").forEach(row => {
+    for (const field of ["received","gap"]) {
+      const segment = row.querySelector(`.funding-segment.funding-${field}`);
+      const label = segment?.firstElementChild;
+      row.classList.toggle(`funding-${field}-inside`, Boolean(label && segment.clientWidth >= label.offsetWidth + 12));
+    }
+  });
+}
+
+function summarizeCountryFunding(rows) {
+  const sums = {};
+  for (const field of ["received","gap"]) {
+    const reported = rows.filter(row => row[field] !== null);
+    sums[field] = { count: reported.length, amount: reported.length ? reported.reduce((sum,row) => sum + row[field],0) : null };
+  }
+  const total = (sums.received.amount ?? 0) + (sums.gap.amount ?? 0);
+  return { sums, total, complete: rows.length > 0 && sums.received.count === rows.length && sums.gap.count === rows.length };
+}
+
 function renderCountryFunding() {
   const country = $("plan-country-filter").value;
   const rows = countryFunding.rows.filter(row => !country || sameCountry(row.country,country));
   const money = value => value === null ? "Not reported" : fmtUSD.format(value);
-  for (const field of ["received","gap"]) {
-    const reported = rows.filter(row => row[field] !== null);
-    $(`country-funding-${field}`).textContent = money(reported.length ? reported.reduce((sum,row) => sum + row[field],0) : null);
-    $(`country-funding-${field}-coverage`).textContent = rows.length ? `${reported.length} of ${rows.length} countries reporting` : "";
-  }
-  $("country-funding-scope").textContent = `${country || "All countries"} · USD. Only the country filter applies; sector, indicator and funding filters do not change these totals.`;
+  const {sums,total: denominator,complete} = summarizeCountryFunding(rows);
+  const percent = new Intl.NumberFormat("en",{style:"percent",maximumFractionDigits:1});
+  const cards = [["received","Funding received"],["gap","Funding gap"]].map(([field,label]) => {
+    const {amount} = sums[field];
+    const share = complete && denominator > 0 ? percent.format(amount / denominator) : "—";
+    const note = !rows.length ? "No funding rows" : !complete ? "Incomplete funding data" : denominator === 0 ? "No funding to compare" : "of received + gap";
+    return `<article class="plan-kpi plan-funding-kpi plan-funding-${field}"><span>${label}</span><strong>${share}</strong><small>${amount === null ? "Not reported" : `${money(amount)} USD`}</small><small>${note}</small></article>`;
+  }).join("");
+  $("country-funding-scope").textContent = `${country || "All countries"} · USD · Country filter only. Percentages use received plus gap from the funding update.`;
   $("country-funding-warning").textContent = countryFunding.duplicates ? `${countryFunding.duplicates} countries with duplicate funding rows were excluded.` : "";
   const total = row => (row.received ?? 0) + (row.gap ?? 0);
   const max = Math.max(1,...rows.map(total));
   rows.sort((a,b) => total(b) - total(a) || a.country.localeCompare(b.country));
-  $("country-funding-bars").innerHTML = rows.length ? rows.map(row => {
-    const segment = (field,value) => value > 0 ? `<i class="funding-${field}" style="width:${value / max * 100}%"></i>` : "";
-    return `<div class="funding-country-row"><b>${escapeHtml(row.country)}</b><div class="funding-stack" aria-hidden="true">${segment("received",row.received)}${segment("gap",row.gap)}</div><div class="funding-country-values"><span>Received: ${money(row.received)}</span><span>Gap: ${money(row.gap)}</span></div></div>`;
+  const chart = $("country-funding-bars");
+  chart.innerHTML = rows.length ? rows.map(row => {
+    const segment = (field,value) => value > 0 ? `<span class="funding-segment funding-${field}" style="width:${value / max * 100}%"><span>${money(value)}</span></span>` : "";
+    const outside = (field,label) => `<span class="funding-value funding-value-${field}"><span class="funding-sr-only">${label}: </span>${row[field] === null ? "N/R" : money(row[field])}</span>`;
+    return `<div class="funding-country-row"><b>${escapeHtml(row.country)}</b><div class="funding-stack" aria-hidden="true">${segment("received",row.received)}${segment("gap",row.gap)}</div><div class="funding-country-values">${outside("received","Received")}${outside("gap","Gap")}</div></div>`;
   }).join("") : `<div class="empty-state">${escapeHtml(countryFundingStatus || "No country funding rows for this selection.")}</div>`;
+  fitFundingLabels(chart);
+  return cards;
 }
 
 function renderSectorPlan() {
-  renderCountryFunding();
+  const fundingCards = renderCountryFunding();
   const rows = filteredSectorPlans();
   const totalFunding = rows.reduce((sum,item) => sum + (item.fundingRequired || 0),0);
   const peopleTargeted = rows.reduce((sum,item) => sum + (item.peopleTargeted || 0),0);
@@ -890,7 +917,8 @@ function renderSectorPlan() {
     ["Funding required",fundedRows ? fmtUSD.format(totalFunding) : "Not reported",`${fundedRows} records with funding`]
   ].map(([label,value,note],index) => `<article class="plan-kpi ${index === 2 ? "accent" : ""}"><span>${label}</span><strong>${value}</strong><small>${note}</small></article>`).join("")
     + renderPlanAgeCard("children","Children targeted · Under 18",age.children,age.classified,[["Girls",age.girls],["Boys",age.boys]])
-    + renderPlanAgeCard("adults","Adults targeted · 18+",age.adults,age.classified,[["Women",age.women],["Men",age.men]]);
+    + renderPlanAgeCard("adults","Adults targeted · 18+",age.adults,age.classified,[["Women",age.women],["Men",age.men]])
+    + fundingCards;
   const ageNote = age.classified
     ? `Age-group percentages are based on ${fmtNum.format(age.classified)} targets reported as girls, boys, women or men.`
     : "Age-group percentages are unavailable because no positive age-disaggregated targets are reported for this selection.";
@@ -1100,6 +1128,10 @@ document.body.addEventListener("click",e=>{
   if(target) openDetail(target.dataset.entry);
 });
 
+if (typeof ResizeObserver !== "undefined") {
+  const fundingChart = $("country-funding-bars");
+  new ResizeObserver(() => fitFundingLabels(fundingChart)).observe(fundingChart);
+}
 loadViewerCount();
 refreshData();
 setInterval(()=>refreshData(),Math.max(1,Number(config.refreshMinutes)||5)*60000);
