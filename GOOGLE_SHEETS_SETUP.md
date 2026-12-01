@@ -41,3 +41,14 @@ The dashboard has one data control: **Refresh**. It always fetches the latest sa
 | Funding shows “Not reported” | Complete `Total Funding required (USD)` for that response-plan row; a blank is intentionally not treated as zero |
 
 The loader tolerates harmless heading differences such as `El Niño Phase*`, `El Nino Phase`, extra spaces, and missing asterisks. It still requires every reporting field to be present.
+## Country funding update
+
+Add or rename a tab in the same live workbook to **Funding Update**. Enter one row per country and use USD throughout:
+
+| Country | Funding Received (USD) | Funding Gap (USD) |
+| --- | --- | --- |
+
+You can supply **Funding Required (USD)** instead of **Funding Gap (USD)**. When both required and received are present, the dashboard calculates the missing gap as required minus received, floored at zero. A reported gap takes precedence. Enter zero explicitly if no money was received or no gap remains; leave unknown amounts blank. Do not include subtotal rows or duplicate countries. Totals sum reported amounts only. The country filter applies; the sector, indicator and funding filters do not.
+
+If the tab has another name, set `googleSheets.countryFunding.sheetName` in `config.js`. For a different workbook or to target a specific tab by GID, set `googleSheets.countryFunding.dataUrl` to its browser-readable CSV export; this overrides the tab name. Keep the same access policy as the existing dashboard and include only figures approved for that audience.
+

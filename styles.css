@@ -165,6 +165,24 @@ main { max-width: 1600px; margin: auto; padding: 22px clamp(18px,4vw,58px) 36px;
 .plan-chart-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin-bottom: 22px; }
 .plan-chart-card { min-width: 0; padding: 19px; border: 1px solid var(--line); border-radius: 18px; background: #fff; box-shadow: var(--shadow); }
 .plan-chart-card h3 { margin: 3px 0 0; font: 800 18px Manrope,sans-serif; }
+.funding-update { margin-bottom: 14px; }
+.funding-update-note { margin: 7px 0 12px; color: var(--muted); font-size: .875rem; }
+.funding-update-note:empty, .funding-summary small:empty { display: none; }
+.funding-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: 12px; margin: 14px 0; }
+.funding-summary > div { display: grid; gap: 5px; padding: 14px; border-radius: 12px; background: #eaf7f4; color: #075b52; border: 1px solid #c5e4df; }
+.funding-summary > div + div { background: #fff3e5; color: #824300; border-color: #f1d4b2; }
+.funding-summary strong { font: 800 clamp(1.3rem,3vw,1.85rem)/1.2 Manrope,sans-serif; overflow-wrap: anywhere; }
+.funding-summary small { font-size: .8125rem; }
+.funding-country-bars { display: grid; gap: 13px; }
+.funding-country-row { display: grid; gap: 5px; }
+.funding-country-row b { font-size: .9375rem; }
+.funding-stack { height: 14px; display: flex; border-radius: 6px; overflow: hidden; background: #edf2f6; }
+.funding-stack i { height: 100%; display: block; }
+.funding-received { background: #087f71; }
+.funding-gap { background: #c36a08; }
+.funding-country-values { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .875rem; color: var(--muted); }
+.funding-country-values span::before { content: ""; display: inline-block; width: .6em; height: .6em; border-radius: 2px; margin-right: .4em; background: #087f71; }
+.funding-country-values span + span::before { background: #c36a08; }
 .plan-bars { display: grid; gap: 13px; }
 .plan-bar-label { display: flex; justify-content: space-between; gap: 14px; margin-bottom: 6px; color: #4d6672; font-size: 12px; }
 .plan-bar-label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -31,6 +31,10 @@ window.DIARY_CONFIG = {
     sectorResponsePlan: {
       dataUrl: "https://docs.google.com/spreadsheets/d/1x0kGVCRSWDESMxIMSiLlYj6bwV217AZ_wRXRVMIPxZk/gviz/tq?tqx=out:csv&gid=1281880942"
     },
+    countryFunding: {
+      sheetName: "Funding Update",
+      dataUrl: "" // Optional CSV link for a different tab or workbook; overrides sheetName.
+    },
     emergencyDeclarations: {
       dataUrl: "https://docs.google.com/spreadsheets/d/1x0kGVCRSWDESMxIMSiLlYj6bwV217AZ_wRXRVMIPxZk/gviz/tq?tqx=out:csv&gid=1366090099"
     }

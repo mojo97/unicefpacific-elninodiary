@@ -39,6 +39,7 @@ const SECTOR_PALETTE = ["#008dc9","#00a7b5","#ef6f61","#f28e2b","#8b5fbf","#59a1
 const config = window.DIARY_CONFIG || { mode: "local", refreshMinutes: 5 };
 const HAZARD_EVENTS = Array.isArray(config.hazardEvents) ? config.hazardEvents : [];
 let allActivities = [], filteredActivities = [], keyMessages = [], responsePlans = [], sectorPlans = [], emergencyDeclarations = [], metadata = { isDemo: true }, map, markerLayer, supportingWorkbookPromise;
+let countryFunding = { rows: [], duplicates: 0 }, countryFundingStatus = "Connecting to the funding update.";
 
 const $ = (id) => document.getElementById(id);
 const fmtNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -131,7 +132,7 @@ function parseExcelData(source, sourceDetails) {
 }
 
 function parseCsvRows(source, requiredHeaders) {
-  if (!window.XLSX) throw new Error("The Sheet reader did not load.");
+  if (!window.XLSX) throw new Error("The Google Sheet reader did not load.");
   const workbook = XLSX.read(source, { type: "string", cellDates: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false });
@@ -216,7 +217,7 @@ async function fetchCsvRows(sheetConfig, requiredHeaders) {
   const url = String(sheetConfig?.dataUrl || "").trim();
   if (!url) return [];
   const separator = url.includes("?") ? "&" : "?";
-  const response = await fetch(`${url}${separator}_=${Date.now()}`, { cache: "no-store" });
+  const response = await fetch(`${url}${separator}_=${Date.now()}`, { cache: "no-store", signal: sheetConfig.signal });
   if (!response.ok) throw new Error(`Google Sheets returned ${response.status}.`);
   return parseCsvRows(await response.text(),requiredHeaders);
 }
@@ -270,6 +271,34 @@ function planNumber(value) {
   if (!text || /^(xx|tbd|n\/a|na|-)$/i.test(text)) return null;
   const number = Number(text.replace(/[$,%\s,]/g,""));
   return Number.isFinite(number) ? number : null;
+}
+
+function parseCountryFunding(rows) {
+  const byCountry = new Map(), duplicateKeys = new Set();
+  const amount = value => {
+    const n = planNumber(value);
+    return n !== null && n >= 0 && !value.includes("%") ? n : null;
+  };
+  for (const row of rows) {
+    const country = normalizePlanCountry(rowValue(row,["Country"]));
+    const key = countryKey(country);
+    if (!key || /^(?:(?:grand|overall|regional) )?totals?(?: pacific)?$|^(?:all countries|regional total)$/.test(key)) continue;
+    const received = amount(rowValue(row,["Funding Received (USD)","Funding Received","Received (USD)","Received"]));
+    const required = amount(rowValue(row,["Funding Required (USD)","Funding Required","Total Funding Required (USD)","Required"]));
+    const reportedGap = amount(rowValue(row,["Funding Gap (USD)","Funding Gap","Gap (USD)","Gap"]));
+    const gap = reportedGap ?? (required !== null && received !== null ? Math.max(0,required - received) : null);
+    if (byCountry.has(key)) duplicateKeys.add(key);
+    byCountry.set(key,{country,received,gap});
+  }
+  return { rows: [...byCountry].filter(([key]) => !duplicateKeys.has(key)).map(([,row]) => row), duplicates: duplicateKeys.size };
+}
+
+async function loadCountryFunding() {
+  const settings = config.googleSheets?.countryFunding || {};
+  const rows = settings.dataUrl?.trim()
+    ? await fetchCsvRows({ ...settings, signal: AbortSignal.timeout(10000) },["Country"])
+    : workbookRows(await loadSupportingWorkbook(),[settings.sheetName || "Funding Update"],["Country"]);
+  return parseCountryFunding(rows);
 }
 
 function normalizePlanCountry(value) {
@@ -330,17 +359,21 @@ async function refreshData() {
   try {
     allActivities = config.mode === "google-sheets" ? await loadGoogleSheetsData() : await loadLocalData();
     if (config.mode === "google-sheets") {
-      const [messagesResult,plansResult,sectorPlanResult,declarationsResult] = await Promise.allSettled([loadKeyMessages(),loadResponsePlans(),loadSectorResponsePlan(),loadEmergencyDeclarations()]);
+      const [messagesResult,plansResult,sectorPlanResult,declarationsResult,fundingResult] = await Promise.allSettled([loadKeyMessages(),loadResponsePlans(),loadSectorResponsePlan(),loadEmergencyDeclarations(),loadCountryFunding()]);
       keyMessages = messagesResult.status === "fulfilled" ? messagesResult.value : [];
       responsePlans = plansResult.status === "fulfilled" ? plansResult.value : [];
       sectorPlans = sectorPlanResult.status === "fulfilled" ? sectorPlanResult.value : [];
       emergencyDeclarations = declarationsResult.status === "fulfilled" ? declarationsResult.value : [];
+      countryFunding = fundingResult.status === "fulfilled" ? fundingResult.value : { rows: [], duplicates: 0 };
+      countryFundingStatus = fundingResult.status === "fulfilled" ? "" : "Country funding could not be loaded. Check the Funding Update tab and its connection.";
       metadata.auxiliaryWarnings = [messagesResult,plansResult,sectorPlanResult,declarationsResult].filter(result => result.status === "rejected").map(result => result.reason?.message || "A supporting sheet could not be loaded.");
     } else {
       keyMessages = [];
       responsePlans = [];
       sectorPlans = [];
       emergencyDeclarations = [];
+      countryFunding = { rows: [], duplicates: 0 };
+      countryFundingStatus = "Country funding is available from the live workbook only.";
       metadata.auxiliaryWarnings = [];
     }
     allActivities.sort((a,b) => new Date(a["Activity Date*"]) - new Date(b["Activity Date*"]));
@@ -349,7 +382,7 @@ async function refreshData() {
     const sourceLabel = metadata.isDemo ? "Demonstration data" : "Live";
     $("sync-state").querySelector("span").textContent = sourceLabel;
     $("sync-state").title = sourceLabel;
-    $("footer-source").textContent = metadata.isDemo ? "workbook example entries" : "live Sheet";
+    $("footer-source").textContent = metadata.isDemo ? "workbook example entries" : "live Google Sheet";
     populateFilters(); populatePlanFilters(); applyFilters();
     $("last-refreshed").textContent = new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
     showToast(`${allActivities.length} activities and ${sectorPlans.length} UNICEF response-plan rows loaded.`);
@@ -406,7 +439,11 @@ function populatePlanFilters() {
     if (values.includes(current)) select.value = current;
   };
   fill("plan-sector-filter",[...new Set(sectorPlans.map(item => item.sector).filter(Boolean))].sort(),"sectors");
-  fill("plan-country-filter",[...new Set(sectorPlans.map(item => item.country).filter(Boolean))].sort(),"countries");
+  const countries = [...new Set(sectorPlans.map(item => item.country).filter(Boolean))];
+  for (const {country} of countryFunding.rows) {
+    if (!countries.some(existing => sameCountry(existing,country))) countries.push(country);
+  }
+  fill("plan-country-filter",countries.sort(),"countries");
   fill("plan-indicator-filter",[...new Set(sectorPlans.map(item => item.indicator).filter(Boolean))].sort(),"indicators");
 }
 
@@ -817,7 +854,28 @@ function renderPlanAgeCard(kind, label, count, total, groups) {
   return `<article class="plan-kpi plan-age-card plan-age-${kind}"><span>${label}</span><strong>${planAgePercent(count,total)}</strong><small>${note}</small><div class="plan-age-breakdown"><p>Share of ${kind} with sex reported</p><div class="plan-age-split">${breakdown}</div></div></article>`;
 }
 
+function renderCountryFunding() {
+  const country = $("plan-country-filter").value;
+  const rows = countryFunding.rows.filter(row => !country || sameCountry(row.country,country));
+  const money = value => value === null ? "Not reported" : fmtUSD.format(value);
+  for (const field of ["received","gap"]) {
+    const reported = rows.filter(row => row[field] !== null);
+    $(`country-funding-${field}`).textContent = money(reported.length ? reported.reduce((sum,row) => sum + row[field],0) : null);
+    $(`country-funding-${field}-coverage`).textContent = rows.length ? `${reported.length} of ${rows.length} countries reporting` : "";
+  }
+  $("country-funding-scope").textContent = `${country || "All countries"} · USD. Only the country filter applies; sector, indicator and funding filters do not change these totals.`;
+  $("country-funding-warning").textContent = countryFunding.duplicates ? `${countryFunding.duplicates} countries with duplicate funding rows were excluded.` : "";
+  const total = row => (row.received ?? 0) + (row.gap ?? 0);
+  const max = Math.max(1,...rows.map(total));
+  rows.sort((a,b) => total(b) - total(a) || a.country.localeCompare(b.country));
+  $("country-funding-bars").innerHTML = rows.length ? rows.map(row => {
+    const segment = (field,value) => value > 0 ? `<i class="funding-${field}" style="width:${value / max * 100}%"></i>` : "";
+    return `<div class="funding-country-row"><b>${escapeHtml(row.country)}</b><div class="funding-stack" aria-hidden="true">${segment("received",row.received)}${segment("gap",row.gap)}</div><div class="funding-country-values"><span>Received: ${money(row.received)}</span><span>Gap: ${money(row.gap)}</span></div></div>`;
+  }).join("") : `<div class="empty-state">${escapeHtml(countryFundingStatus || "No country funding rows for this selection.")}</div>`;
+}
+
 function renderSectorPlan() {
+  renderCountryFunding();
   const rows = filteredSectorPlans();
   const totalFunding = rows.reduce((sum,item) => sum + (item.fundingRequired || 0),0);
   const peopleTargeted = rows.reduce((sum,item) => sum + (item.peopleTargeted || 0),0);
