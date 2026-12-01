@@ -899,7 +899,7 @@ function renderCountryFunding() {
     const note = !rows.length ? "No funding rows"
       : !complete ? "Incomplete funding data"
       : denominator === 0 ? "No funding to compare"
-      : "of received + gap";
+      : "  ";
 
     return `<article class="plan-kpi plan-funding-kpi plan-funding-${field}">
       <span>${label}</span>
