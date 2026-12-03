@@ -4,7 +4,7 @@ This is a static, GitHub Pages–ready dashboard for the UNICEF Pacific El Niño
 
 ## Connected supporting tabs
 
-**Country & Sector Coverage** uses only Activity Diary records across all dates. Open a country marker or country name to see its sector activity mix, or select a cell to inspect its activity types. The matrix compares country–sector pairs using sectors reported anywhere in the diary; the view does not infer needs or show all sectors mandated for each country. Ongoing, in-progress and completed entries count as delivery logged; planned and not-started entries count as planned; other statuses stay separate. Regional and multi-country entries are not assigned to national totals. A missing entry is a reporting flag only.
+**Country & Sector Coverage** combines Activity Diary reporting with intervention checks from the Sector Response Plan. Choose a country marker, the regional summary, or a matrix cell, then expand an activity type to see the associated entries. The map counts distinct sectors with at least one planned, not-started, ongoing, in-progress or completed activity. It separately counts sectors with no update. Samoa is shown even with no diary records. Regional and multi-country entries have their own row and are not assigned to national totals. Where the plan loads successfully, a red **No response plan** flag means there is no listed priority intervention for the area and sector; a failed plan connection shows **Plan data unavailable** instead. These are reporting and plan checks, not assessments of unmet need.
 
 The site reads five Google Sheet tabs whenever it loads and whenever **Refresh** is selected:
 

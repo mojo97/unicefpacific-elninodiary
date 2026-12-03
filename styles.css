@@ -164,6 +164,17 @@ main { max-width: 1600px; margin: auto; padding: 22px clamp(18px,4vw,58px) 36px;
 .coverage-detail-list > li > span { display: block; font-size: .8125rem; color: var(--muted); }
 .coverage-detail-list ul { padding-left: 18px; margin: 5px 0 0; }
 .coverage-detail-list small { color: var(--muted); }
+.coverage-plan-status { display: inline-block !important; width: fit-content; padding: 2px 6px; border-radius: 5px; margin-top: 4px; font-size: .75rem; font-weight: 700; }
+.coverage-plan-absent { background: #fde7e9 !important; color: #94283b !important; }
+.coverage-plan-present { background: #e8f5ed; color: #20563b !important; }
+.coverage-plan-unavailable { background: #edf2f5; color: #465966 !important; }
+#coverage-regional { margin-top: 9px; }
+#coverage-regional button { width: auto; }
+.coverage-activity-type { margin-top: 6px; border-top: 1px solid var(--line); }
+.coverage-activity-type summary { cursor: pointer; padding: 6px 2px; color: #075578; }
+.coverage-activity-type summary small, .coverage-activity-record > small { display: block; }
+.coverage-activity-record + .coverage-activity-record { margin-top: 7px; }
+.coverage-activity-record p { margin: 3px 0; }
 .plan-kpi-scroll { overflow-x: auto; margin-bottom: 10px; padding: 2px 2px 5px; }
 .plan-kpi-grid { display: grid; grid-template-columns: repeat(7,minmax(9rem,1fr)); gap: 8px; }
 .plan-kpi-grid .plan-kpi { padding: 12px 10px; box-shadow: none; }

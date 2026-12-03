@@ -658,43 +658,104 @@ function countryKey(value) {
 
 function sameCountry(left,right) { return countryKey(left) === countryKey(right); }
 
-function buildCoverageModel(activities) {
+const COVERAGE_REGIONAL_KEY = "pacific multi country";
+
+function coverageCountryKey(name) {
+  const key = countryKey(name);
+  if (/^(?:pacific(?: islands?| region| mco| multi|$)|regional(?: |$)|multi ?countr|all countr)/.test(key) || /\bpacific mco\b/.test(key)) return COVERAGE_REGIONAL_KEY;
+  const parts = String(name ?? "").split(/[,;/]|\s+(?:and|&|\+)\s+/i).map(s=>countryKey(s)).filter(Boolean);
+  if (parts.length>1 && parts.every(part=>Object.keys(COUNTRY_COORDS).some(n=>countryKey(n)===part))) return COVERAGE_REGIONAL_KEY;
+  return !key || /^(?:not reported|unknown|n a|tbc|tbd)$/.test(key) || /[,;/]/.test(name) ? "" : key;
+}
+
+function coverageSectorKey(name) {
+  const key = canonicalHeader(name);
+  const aliases = {
+    "water sanitation and hygiene":"wash",
+    "water sanitation hygiene":"wash",
+    "social and behavior change":"social and behaviour change",
+    "social behaviour change":"social and behaviour change",
+    "social behavior change":"social and behaviour change",
+    "sbc":"social and behaviour change",
+    "health nutrition":"health and nutrition",
+    "education in emergencies":"education",
+    "cp":"child protection"
+  };
+  return aliases[key] || key;
+}
+
+function buildCoverageModel(activities, plans = [], planAvailable = false) {
   const countries = new Map(), sectors = new Map();
   const coordinates = new Map(Object.entries(COUNTRY_COORDS).map(([name,point]) => [countryKey(name),{name,point}]));
+  const addCountry = (key,name) => {
+    if (!countries.has(key)) {
+      const known = coordinates.get(key);
+      countries.set(key,{key,name:known?.name || name,point:known?.point,cells:new Map(),plans:new Map()});
+    }
+    return countries.get(key);
+  };
+  addCountry("samoa","Samoa");
+  addCountry(COVERAGE_REGIONAL_KEY,"Pacific Island/Multi-country");
   let excluded = 0, missingSector = 0;
   for (const row of activities) {
     const name = String(row["Country*"] ?? "").trim();
     const unit = String(row["UNICEF Unit*"] ?? "").trim();
-    const ck = countryKey(name), sk = canonicalHeader(unit);
+    const ck = coverageCountryKey(name), sk = coverageSectorKey(unit);
     if (sk && !sectors.has(sk)) sectors.set(sk,unit);
-    if (!ck || /^(?:pacific|regional|multi countr|all countr|not reported|unknown|n a)/.test(ck) || /[,;/]/.test(name)) { excluded++; continue; }
-    const known = coordinates.get(ck);
-    if (!countries.has(ck)) countries.set(ck,{key:ck,name:known?.name || name,point:known?.point,cells:new Map()});
+    if (!ck) { excluded++; continue; }
+    const country = addCountry(ck,name);
     if (!sk) { missingSector++; continue; }
-    const cells = countries.get(ck).cells;
+    const cells = country.cells;
     if (!cells.has(sk)) cells.set(sk,{total:0,delivered:0,planned:0,other:0,types:new Map()});
     const cell = cells.get(sk), status = canonicalHeader(row["Implementation Status*"]);
     const kind = /^(ongoing|on going|in progress|completed)$/.test(status) ? "delivered" : /^(planned|not started)$/.test(status) ? "planned" : "other";
     cell.total++; cell[kind]++;
     const type = String(row["Activity Type*"] ?? "").trim() || "Activity type not reported";
     const tk = canonicalHeader(type) || type;
-    if (!cell.types.has(tk)) cell.types.set(tk,{name:type,total:0,delivered:0,planned:0,other:0});
+    if (!cell.types.has(tk)) cell.types.set(tk,{name:type,total:0,delivered:0,planned:0,other:0,rows:[]});
     const count = cell.types.get(tk);
     count.total++; count[kind]++;
+    count.rows.push(row);
+  }
+  for (const plan of plans) {
+    const ck = coverageCountryKey(plan.country), sk = coverageSectorKey(plan.sector);
+    if (!ck || !sk) continue;
+    if (!sectors.has(sk)) sectors.set(sk,plan.sector);
+    const country = addCountry(ck,plan.country);
+    const text = String(plan.activity ?? "").trim(), key = canonicalHeader(text);
+    if (!key || /^(?:n a|na|none|nil|tbc|tbd|not applicable|not reported|no response plan|no activities|no intervention)$/.test(key)) continue;
+    if (!country.plans.has(sk)) country.plans.set(sk,new Map());
+    country.plans.get(sk).set(key,text);
   }
   return {
-    countries:[...countries.values()].sort((a,b)=>a.name.localeCompare(b.name)),
+    countries:[...countries.values()].sort((a,b)=>(a.key===COVERAGE_REGIONAL_KEY)-(b.key===COVERAGE_REGIONAL_KEY) || a.name.localeCompare(b.name)),
     sectors:[...sectors].sort((a,b)=>a[1].localeCompare(b[1])),
-    excluded,missingSector
+    excluded,missingSector,planAvailable
   };
 }
 
 function coverageCellLabel(cell) {
-  if (!cell) return ["none","No diary entry"];
-  if (cell.delivered) return ["delivered",`${fmtNum.format(cell.delivered)} delivery logged`];
-  if (cell.planned === cell.total) return ["planned",`${fmtNum.format(cell.planned)} planned only`];
-  const text = [cell.planned ? `${fmtNum.format(cell.planned)} planned` : "",`${fmtNum.format(cell.other)} other status`].filter(Boolean).join(" · ");
-  return ["other",text];
+  if (!cell) return ["none","No update"];
+  const text = [cell.delivered && `${fmtNum.format(cell.delivered)} ${cell.delivered === 1 ? "activity" : "activities"}`,cell.planned && `${fmtNum.format(cell.planned)} planned`,cell.other && `${fmtNum.format(cell.other)} other status`].filter(Boolean).join(" · ");
+  return [cell.delivered ? "delivered" : cell.other ? "other" : "planned",text];
+}
+
+function coverageMapCounts(country, sectorCount) {
+  return {
+    active:[...country.cells.values()].filter(cell=>cell.delivered || cell.planned).length,
+    noUpdate:sectorCount-country.cells.size
+  };
+}
+
+function coveragePlanBadge(country,key) {
+  if (!coverageModel.planAvailable) return '<span class="coverage-plan-status coverage-plan-unavailable">Plan data unavailable</span>';
+  return country.plans.has(key) ? '<span class="coverage-plan-status coverage-plan-present">Response plan</span>' : '<span class="coverage-plan-status coverage-plan-absent">No response plan</span>';
+}
+
+function coverageActivityType(type) {
+  const rows = [...type.rows].sort((a,b)=>String(b["Activity Date*"]||"").localeCompare(String(a["Activity Date*"]||"")));
+  const detailFields = [["What was done","What Was Done?*"],["Result / output","Result / Output"],["Partners","Partners"],["Challenges","Challenges"],["Next step","Next Step"]];
+  return `<details class="coverage-activity-type"><summary><strong>${escapeHtml(type.name)}</strong><small>${coverageCellLabel(type)[1]}</small></summary><ul>${rows.map(row=>`<li class="coverage-activity-record"><strong>${escapeHtml(row["Activity Title*"] || "Untitled activity")}</strong><small>${[row["Activity Date*"] ? formatDateValue(row["Activity Date*"]) : "",escapeHtml(row["Implementation Status*"] || "Status not reported")].filter(Boolean).join(" · ")}</small>${detailFields.filter(([,key])=>String(row[key] ?? "").trim()).map(([label,key])=>`<p><b>${label}:</b> ${escapeHtml(row[key])}</p>`).join("")}</li>`).join("")}</ul></details>`;
 }
 
 function selectCoverage(countryKey,sectorKey = "") {
@@ -705,17 +766,18 @@ function selectCoverage(countryKey,sectorKey = "") {
   $("coverage-table").querySelectorAll("[data-coverage-country]").forEach(button =>
     button.setAttribute("aria-pressed",String(button.dataset.coverageCountry === countryKey && (button.dataset.coverageSector || "") === sectorKey))
   );
+  $("coverage-regional").querySelector("button")?.setAttribute("aria-pressed",String(countryKey===COVERAGE_REGIONAL_KEY));
   coverageLayer?.eachLayer(marker => {
     const element = marker.getElement();
     if (element) element.setAttribute("aria-pressed",String(marker.options.coverageCountry === countryKey));
   });
-  const breakdown = cell => cell ? [cell.delivered && `${fmtNum.format(cell.delivered)} delivery logged`,cell.planned && `${fmtNum.format(cell.planned)} planned`,cell.other && `${fmtNum.format(cell.other)} other status`].filter(Boolean).join(" · ") : "No diary entry";
   const title = sectorKey ? coverageModel.sectors.find(([key])=>key===sectorKey)?.[1] : "Activity mix";
   const sectors = coverageModel.sectors.filter(([key])=>!sectorKey || key===sectorKey);
   $("coverage-detail").innerHTML = `<p class="section-kicker">SELECTED COVERAGE</p><h3>${escapeHtml(country.name)} · ${escapeHtml(title)}</h3>` + (sectors.length ? `<ul class="coverage-detail-list">${sectors.map(([key,name])=>{
     const cell = country.cells.get(key);
     const types = cell ? [...cell.types.values()].sort((a,b)=>b.total-a.total || a.name.localeCompare(b.name)) : [];
-    return `<li><strong>${escapeHtml(name)}</strong><span>${breakdown(cell)}</span>${types.length ? `<ul>${types.map(type=>`<li>${escapeHtml(type.name)} <small>· ${breakdown(type)}</small></li>`).join("")}</ul>` : ""}</li>`;
+    const interventions = country.plans.get(key);
+    return `<li><strong>${escapeHtml(name)}</strong><span>${coverageCellLabel(cell)[1]}</span>${coveragePlanBadge(country,key)}${interventions?.size ? `<details class="coverage-activity-type"><summary>Planned interventions</summary><ul>${[...interventions.values()].map(text=>`<li>${escapeHtml(text)}</li>`).join("")}</ul></details>` : ""}${types.map(coverageActivityType).join("")}</li>`;
   }).join("")}</ul>` : "<p>No sectors are reported in the Activity Diary.</p>");
 }
 
@@ -723,25 +785,28 @@ function renderCoverage() {
   const changed = coverageSource !== allActivities;
   if (changed) {
     coverageSource = allActivities;
-    coverageModel = buildCoverageModel(allActivities);
+    coverageModel = buildCoverageModel(allActivities,sectorPlans,Boolean(sectorPlanUpdatedAt));
     const {countries,sectors,excluded,missingSector} = coverageModel;
     const button = (country,sector,label,style="")=>`<button type="button" class="coverage-pick ${style}" data-coverage-country="${escapeHtml(country.key)}" data-coverage-sector="${escapeHtml(sector)}" aria-pressed="false">${escapeHtml(label)}</button>`;
     $("coverage-table").innerHTML = countries.length && sectors.length ?
       `<table aria-label="Activity Diary records by country and sector"><thead><tr><th scope="col">Country</th>${sectors.map(([,name])=>`<th scope="col">${escapeHtml(name)}</th>`).join("")}</tr></thead><tbody>${countries.map(country=>`<tr><th scope="row">${button(country,"",country.name)}</th>${sectors.map(([key])=>{
-        const cell = country.cells.get(key);
-        const [state,label] = coverageCellLabel(cell);
-        const detail = cell?.delivered && (cell.planned || cell.other) ? `${label} · ${fmtNum.format(cell.total)} total` : label;
-        return `<td>${button(country,key,detail,`coverage-${state}`)}</td>`;
+        const [state,label] = coverageCellLabel(country.cells.get(key));
+        return `<td>${button(country,key,label,`coverage-${state}`)}${coveragePlanBadge(country,key)}</td>`;
       }).join("")}</tr>`).join("")}</tbody></table>` : '<p class="empty-state">No country and sector activity records are available.</p>';
-    const notes = ["No diary entry means no record for that country–sector pair, not proof of an unmet need."];
-    if (excluded) notes.push(`${fmtNum.format(excluded)} regional, multi-country or unassigned entries excluded.`);
+    const notes = ["No update means no diary record for that area–sector pair. No response plan means no intervention is listed for the pair in the loaded Sector Response Plan. Neither proves unmet need."];
+    if (excluded) notes.push(`${fmtNum.format(excluded)} entries could not be assigned to an area.`);
     if (missingSector) notes.push(`${fmtNum.format(missingSector)} country entries lacked a sector and are not counted in the matrix.`);
     $("coverage-note").textContent = notes.join(" ");
   }
 
   const {countries,sectors} = coverageModel;
-  const unmapped = countries.filter(country=>!country.point).length;
-  const mapNote = "Markers represent countries, not activity sites. Not reported refers only to sectors shown in the matrix.";
+  const unmapped = countries.filter(country=>!country.point && country.key!==COVERAGE_REGIONAL_KEY).length;
+  const mapNote = "Markers represent countries, not activity sites. Regional records are summarised separately below the map. Counts refer to sectors shown in the matrix.";
+  const regional = countries.find(row=>row.key===COVERAGE_REGIONAL_KEY);
+  if (changed) {
+    const counts = coverageMapCounts(regional,sectors.length);
+    $("coverage-regional").innerHTML = `<button type="button" class="coverage-pick" data-coverage-country="${COVERAGE_REGIONAL_KEY}" aria-pressed="false">${escapeHtml(regional.name)} · ${counts.active} sectors with activities · ${counts.noUpdate} with no update</button>`;
+  }
   $("coverage-map-note").textContent = mapNote + (unmapped ? ` ${fmtNum.format(unmapped)} unmapped countries are still listed in the matrix.` : "") + (!window.L ? " Map unavailable; use the matrix below." : "");
   if (window.L && !coverageMap) {
     coverageMap = L.map("coverage-map",{worldCopyJump:true,minZoom:2}).setView([-9,177],3);
@@ -756,11 +821,10 @@ function renderCoverage() {
       for (const country of countries) {
         if (!country.point) continue;
         const [lat,lon] = country.point, point = [lat,lon<100?lon+360:lon];
-        const active = [...country.cells.values()].filter(cell=>cell.delivered>0).length;
-        const noEntry = sectors.length - country.cells.size;
-        const style = active ? "delivered" : [...country.cells.values()].some(cell=>cell.planned) ? "planned" : country.cells.size ? "other" : "none";
-        const label = `${country.name}: ${active} sectors with delivery logged, ${noEntry} with no diary entry`;
-        const icon = L.divIcon({className:`coverage-pin coverage-${style}`,html:`<span aria-hidden="true">${active}<small>/${noEntry}</small></span>`,iconSize:[44,38],iconAnchor:[22,19]});
+        const {active,noUpdate} = coverageMapCounts(country,sectors.length);
+        const style = [...country.cells.values()].some(cell=>cell.delivered) ? "delivered" : active ? "planned" : country.cells.size ? "other" : "none";
+        const label = `${country.name}: ${active} sectors with activities, ${noUpdate} with no update`;
+        const icon = L.divIcon({className:`coverage-pin coverage-${style}`,html:`<span aria-hidden="true">${active}<small>/${noUpdate}</small></span>`,iconSize:[44,38],iconAnchor:[22,19]});
         const marker = L.marker(point,{icon,title:label,alt:label,coverageCountry:country.key})
           .bindTooltip(escapeHtml(label))
           .on("click",()=>selectCoverage(country.key)).addTo(coverageLayer);
