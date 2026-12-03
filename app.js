@@ -40,6 +40,8 @@ const config = window.DIARY_CONFIG || { mode: "local", refreshMinutes: 5 };
 const HAZARD_EVENTS = Array.isArray(config.hazardEvents) ? config.hazardEvents : [];
 let allActivities = [], filteredActivities = [], keyMessages = [], responsePlans = [], sectorPlans = [], emergencyDeclarations = [], metadata = { isDemo: true }, map, markerLayer, supportingWorkbookPromise;
 let countryFunding = { rows: [], duplicates: 0 }, countryFundingStatus = "Connecting to the funding update.";
+let coverageSource, coverageModel, coverageCountry = "", coverageSector = "", coverageMap, coverageLayer;
+let sectorPlanUpdatedAt = null;
 
 const $ = (id) => document.getElementById(id);
 const fmtNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -120,7 +122,7 @@ function parseExcelData(source, sourceDetails) {
     return headers.findIndex(header => accepted.includes(canonicalHeader(header)));
   };
   const missing = FIELD_ORDER.filter(field => sourceHeaderIndex(field) < 0);
-  if (missing.length) throw new Error(`The live sheet is missing required field${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`);
+  if (missing.length) throw new Error(`The source sheet is missing required field${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`);
 
   const activities = selected.rows.slice(selected.headerIndex + 1).map(row => Object.fromEntries(FIELD_ORDER.map(field => [field,row[sourceHeaderIndex(field)]])))
     .filter(row => row["Activity Date*"] !== "" && row["Activity Date*"] !== null && row["Activity Title*"] !== "")
@@ -363,6 +365,7 @@ async function refreshData() {
       keyMessages = messagesResult.status === "fulfilled" ? messagesResult.value : [];
       responsePlans = plansResult.status === "fulfilled" ? plansResult.value : [];
       sectorPlans = sectorPlanResult.status === "fulfilled" ? sectorPlanResult.value : [];
+      sectorPlanUpdatedAt = sectorPlanResult.status === "fulfilled" ? new Date() : null;
       emergencyDeclarations = declarationsResult.status === "fulfilled" ? declarationsResult.value : [];
       countryFunding = fundingResult.status === "fulfilled" ? fundingResult.value : { rows: [], duplicates: 0 };
       countryFundingStatus = fundingResult.status === "fulfilled" ? "" : "Country funding could not be loaded. Check the Funding Update tab and its connection.";
@@ -371,18 +374,19 @@ async function refreshData() {
       keyMessages = [];
       responsePlans = [];
       sectorPlans = [];
+      sectorPlanUpdatedAt = null;
       emergencyDeclarations = [];
       countryFunding = { rows: [], duplicates: 0 };
-      countryFundingStatus = "Country funding is available from the live workbook only.";
+      countryFundingStatus = "Country funding is available from the connected workbook only.";
       metadata.auxiliaryWarnings = [];
     }
     allActivities.sort((a,b) => new Date(a["Activity Date*"]) - new Date(b["Activity Date*"]));
     $("demo-banner").classList.toggle("hidden", !metadata.isDemo);
     $("sync-state").classList.toggle("live", !metadata.isDemo);
-    const sourceLabel = metadata.isDemo ? "Demonstration data" : "Live";
+    const sourceLabel = metadata.isDemo ? "Demonstration data" : "Updated";
     $("sync-state").querySelector("span").textContent = sourceLabel;
     $("sync-state").title = sourceLabel;
-    $("footer-source").textContent = metadata.isDemo ? "workbook example entries" : "live Google Sheet";
+    $("footer-source").textContent = metadata.isDemo ? "workbook example entries" : "Activity Diary";
     populateFilters(); populatePlanFilters(); applyFilters();
     $("last-refreshed").textContent = new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
     showToast(`${allActivities.length} activities and ${sectorPlans.length} UNICEF response-plan rows loaded.`);
@@ -390,9 +394,9 @@ async function refreshData() {
   } catch (error) {
     showToast(error.message || "Data refresh failed.");
     $("demo-banner").classList.remove("hidden");
-    $("demo-banner").innerHTML = `<strong>Live data unavailable:</strong> ${escapeHtml(error.message || "The Google Sheet could not be loaded.")}`;
+    $("demo-banner").innerHTML = `<strong>Update unavailable:</strong> ${escapeHtml(error.message || "The Google Sheet could not be loaded.")}`;
     $("sync-state").classList.remove("live");
-    $("sync-state").querySelector("span").textContent = allActivities.length ? "Refresh failed · last loaded data" : "Live data unavailable";
+    $("sync-state").querySelector("span").textContent = allActivities.length ? "Refresh failed · last loaded data" : "Update unavailable";
     if (!allActivities.length) {
       allActivities = [];
       $("footer-source").textContent = "Google Sheet unavailable";
@@ -654,6 +658,125 @@ function countryKey(value) {
 
 function sameCountry(left,right) { return countryKey(left) === countryKey(right); }
 
+function buildCoverageModel(activities) {
+  const countries = new Map(), sectors = new Map();
+  const coordinates = new Map(Object.entries(COUNTRY_COORDS).map(([name,point]) => [countryKey(name),{name,point}]));
+  let excluded = 0, missingSector = 0;
+  for (const row of activities) {
+    const name = String(row["Country*"] ?? "").trim();
+    const unit = String(row["UNICEF Unit*"] ?? "").trim();
+    const ck = countryKey(name), sk = canonicalHeader(unit);
+    if (sk && !sectors.has(sk)) sectors.set(sk,unit);
+    if (!ck || /^(?:pacific|regional|multi countr|all countr|not reported|unknown|n a)/.test(ck) || /[,;/]/.test(name)) { excluded++; continue; }
+    const known = coordinates.get(ck);
+    if (!countries.has(ck)) countries.set(ck,{key:ck,name:known?.name || name,point:known?.point,cells:new Map()});
+    if (!sk) { missingSector++; continue; }
+    const cells = countries.get(ck).cells;
+    if (!cells.has(sk)) cells.set(sk,{total:0,delivered:0,planned:0,other:0,types:new Map()});
+    const cell = cells.get(sk), status = canonicalHeader(row["Implementation Status*"]);
+    const kind = /^(ongoing|on going|in progress|completed)$/.test(status) ? "delivered" : /^(planned|not started)$/.test(status) ? "planned" : "other";
+    cell.total++; cell[kind]++;
+    const type = String(row["Activity Type*"] ?? "").trim() || "Activity type not reported";
+    const tk = canonicalHeader(type) || type;
+    if (!cell.types.has(tk)) cell.types.set(tk,{name:type,total:0,delivered:0,planned:0,other:0});
+    const count = cell.types.get(tk);
+    count.total++; count[kind]++;
+  }
+  return {
+    countries:[...countries.values()].sort((a,b)=>a.name.localeCompare(b.name)),
+    sectors:[...sectors].sort((a,b)=>a[1].localeCompare(b[1])),
+    excluded,missingSector
+  };
+}
+
+function coverageCellLabel(cell) {
+  if (!cell) return ["none","No diary entry"];
+  if (cell.delivered) return ["delivered",`${fmtNum.format(cell.delivered)} delivery logged`];
+  if (cell.planned === cell.total) return ["planned",`${fmtNum.format(cell.planned)} planned only`];
+  const text = [cell.planned ? `${fmtNum.format(cell.planned)} planned` : "",`${fmtNum.format(cell.other)} other status`].filter(Boolean).join(" · ");
+  return ["other",text];
+}
+
+function selectCoverage(countryKey,sectorKey = "") {
+  const country = coverageModel?.countries.find(row=>row.key === countryKey);
+  if (!country) return;
+  coverageCountry = countryKey;
+  coverageSector = sectorKey;
+  $("coverage-table").querySelectorAll("[data-coverage-country]").forEach(button =>
+    button.setAttribute("aria-pressed",String(button.dataset.coverageCountry === countryKey && (button.dataset.coverageSector || "") === sectorKey))
+  );
+  coverageLayer?.eachLayer(marker => {
+    const element = marker.getElement();
+    if (element) element.setAttribute("aria-pressed",String(marker.options.coverageCountry === countryKey));
+  });
+  const breakdown = cell => cell ? [cell.delivered && `${fmtNum.format(cell.delivered)} delivery logged`,cell.planned && `${fmtNum.format(cell.planned)} planned`,cell.other && `${fmtNum.format(cell.other)} other status`].filter(Boolean).join(" · ") : "No diary entry";
+  const title = sectorKey ? coverageModel.sectors.find(([key])=>key===sectorKey)?.[1] : "Activity mix";
+  const sectors = coverageModel.sectors.filter(([key])=>!sectorKey || key===sectorKey);
+  $("coverage-detail").innerHTML = `<p class="section-kicker">SELECTED COVERAGE</p><h3>${escapeHtml(country.name)} · ${escapeHtml(title)}</h3>` + (sectors.length ? `<ul class="coverage-detail-list">${sectors.map(([key,name])=>{
+    const cell = country.cells.get(key);
+    const types = cell ? [...cell.types.values()].sort((a,b)=>b.total-a.total || a.name.localeCompare(b.name)) : [];
+    return `<li><strong>${escapeHtml(name)}</strong><span>${breakdown(cell)}</span>${types.length ? `<ul>${types.map(type=>`<li>${escapeHtml(type.name)} <small>· ${breakdown(type)}</small></li>`).join("")}</ul>` : ""}</li>`;
+  }).join("")}</ul>` : "<p>No sectors are reported in the Activity Diary.</p>");
+}
+
+function renderCoverage() {
+  const changed = coverageSource !== allActivities;
+  if (changed) {
+    coverageSource = allActivities;
+    coverageModel = buildCoverageModel(allActivities);
+    const {countries,sectors,excluded,missingSector} = coverageModel;
+    const button = (country,sector,label,style="")=>`<button type="button" class="coverage-pick ${style}" data-coverage-country="${escapeHtml(country.key)}" data-coverage-sector="${escapeHtml(sector)}" aria-pressed="false">${escapeHtml(label)}</button>`;
+    $("coverage-table").innerHTML = countries.length && sectors.length ?
+      `<table aria-label="Activity Diary records by country and sector"><thead><tr><th scope="col">Country</th>${sectors.map(([,name])=>`<th scope="col">${escapeHtml(name)}</th>`).join("")}</tr></thead><tbody>${countries.map(country=>`<tr><th scope="row">${button(country,"",country.name)}</th>${sectors.map(([key])=>{
+        const cell = country.cells.get(key);
+        const [state,label] = coverageCellLabel(cell);
+        const detail = cell?.delivered && (cell.planned || cell.other) ? `${label} · ${fmtNum.format(cell.total)} total` : label;
+        return `<td>${button(country,key,detail,`coverage-${state}`)}</td>`;
+      }).join("")}</tr>`).join("")}</tbody></table>` : '<p class="empty-state">No country and sector activity records are available.</p>';
+    const notes = ["No diary entry means no record for that country–sector pair, not proof of an unmet need."];
+    if (excluded) notes.push(`${fmtNum.format(excluded)} regional, multi-country or unassigned entries excluded.`);
+    if (missingSector) notes.push(`${fmtNum.format(missingSector)} country entries lacked a sector and are not counted in the matrix.`);
+    $("coverage-note").textContent = notes.join(" ");
+  }
+
+  const {countries,sectors} = coverageModel;
+  const unmapped = countries.filter(country=>!country.point).length;
+  const mapNote = "Markers represent countries, not activity sites. Not reported refers only to sectors shown in the matrix.";
+  $("coverage-map-note").textContent = mapNote + (unmapped ? ` ${fmtNum.format(unmapped)} unmapped countries are still listed in the matrix.` : "") + (!window.L ? " Map unavailable; use the matrix below." : "");
+  if (window.L && !coverageMap) {
+    coverageMap = L.map("coverage-map",{worldCopyJump:true,minZoom:2}).setView([-9,177],3);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:18,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(coverageMap);
+    coverageLayer = L.layerGroup().addTo(coverageMap);
+  }
+  if (coverageMap) {
+    coverageMap.invalidateSize();
+    if (changed) {
+      coverageLayer.clearLayers();
+      const bounds=[];
+      for (const country of countries) {
+        if (!country.point) continue;
+        const [lat,lon] = country.point, point = [lat,lon<100?lon+360:lon];
+        const active = [...country.cells.values()].filter(cell=>cell.delivered>0).length;
+        const noEntry = sectors.length - country.cells.size;
+        const style = active ? "delivered" : [...country.cells.values()].some(cell=>cell.planned) ? "planned" : country.cells.size ? "other" : "none";
+        const label = `${country.name}: ${active} sectors with delivery logged, ${noEntry} with no diary entry`;
+        const icon = L.divIcon({className:`coverage-pin coverage-${style}`,html:`<span aria-hidden="true">${active}<small>/${noEntry}</small></span>`,iconSize:[44,38],iconAnchor:[22,19]});
+        const marker = L.marker(point,{icon,title:label,alt:label,coverageCountry:country.key})
+          .bindTooltip(escapeHtml(label))
+          .on("click",()=>selectCoverage(country.key)).addTo(coverageLayer);
+        marker.getElement()?.setAttribute("aria-label",label);
+        bounds.push(point);
+      }
+      if (bounds.length>1) coverageMap.fitBounds(bounds,{padding:[45,40],maxZoom:5});
+      else if (bounds.length) coverageMap.setView(bounds[0],5);
+      else coverageMap.setView([-9,177],3);
+    }
+  }
+  const current = countries.find(row=>row.key===coverageCountry);
+  if (current || countries.length) selectCoverage(current?.key || countries[0].key,current && sectors.some(([key])=>key===coverageSector) ? coverageSector : "");
+  else $("coverage-detail").innerHTML = "<p>Select a country or sector once diary records are available.</p>";
+}
+
 function declarationDateLabel(value) {
   const date = new Date(String(value || "").trim());
   return Number.isNaN(date.getTime()) ? (value || "Date not reported") : fmtDate.format(date);
@@ -695,7 +818,7 @@ function renderEmergencyDeclarations() {
   }
   const matches = emergencyDeclarations.filter(item => sameCountry(item.country,selectedCountry));
   if (!matches.length) {
-    container.innerHTML = `<article class="declaration-card not-recorded"><span class="declaration-state">NOT RECORDED</span><strong>No declaration is listed for ${escapeHtml(selectedCountry)}</strong><p>This reflects the live declaration tab and does not confirm that no declaration exists.</p></article>`;
+    container.innerHTML = `<article class="declaration-card not-recorded"><span class="declaration-state">NOT RECORDED</span><strong>No declaration is listed for ${escapeHtml(selectedCountry)}</strong><p>This reflects the source declaration tab and does not confirm that no declaration exists.</p></article>`;
     return;
   }
   container.innerHTML = matches.map(item => `<article class="declaration-card"><span class="declaration-state">DECLARATION RECORDED</span><strong>${escapeHtml(item.country)}</strong><time>${escapeHtml(declarationDateLabel(item.date))}</time>${item.source ? `<a href="${escapeHtml(item.source)}" target="_blank" rel="noopener">Open official source ↗</a>` : `<span class="missing-resource-link">Source link is not available</span>`}</article>`).join("");
@@ -705,7 +828,7 @@ function renderKeyMessages() {
   const selectedSector = $("unit-filter").value;
   const rows = keyMessages.filter(item => !selectedSector || canonicalHeader(item.sector) === canonicalHeader(selectedSector));
   const warning = metadata.auxiliaryWarnings?.length ? ` ${metadata.auxiliaryWarnings.join(" ")}` : "";
-  $("key-message-status").textContent = `${rows.length} ${rows.length === 1 ? "resource" : "resources"} shown from the live Key Messages tab.${warning}`;
+  $("key-message-status").textContent = `${rows.length} ${rows.length === 1 ? "resource" : "resources"} shown from the Key Messages tab.${warning}`;
   if (!rows.length) {
     $("key-messages-groups").innerHTML = `<div class="empty-state">No key messages match the selected UNICEF Sector.</div>`;
     return;
@@ -860,7 +983,6 @@ function fitFundingLabels(chart) {
     const available = segment.clientWidth - 12;
     const fullFits = fullLabel.offsetWidth <= available;
     const amountFits = amountOnly.offsetWidth <= available;
-
     fullLabel.style.visibility = fullFits ? "visible" : "hidden";
     amountOnly.style.visibility = !fullFits && amountFits ? "visible" : "hidden";
   });
@@ -878,104 +1000,40 @@ function summarizeCountryFunding(rows) {
 
 function renderCountryFunding() {
   const country = $("plan-country-filter").value;
-  const rows = countryFunding.rows.filter(
-    row => !country || sameCountry(row.country, country)
-  );
+  const rows = countryFunding.rows.filter(row => !country || sameCountry(row.country,country));
   const money = value => value === null ? "Not reported" : fmtUSD.format(value);
-  const { sums, total: denominator, complete } = summarizeCountryFunding(rows);
-  const percent = new Intl.NumberFormat("en", {
-    style: "percent",
-    maximumFractionDigits: 1
-  });
-
-  const cards = [
-    ["received", "Funding received"],
-    ["gap", "Funding gap"]
-  ].map(([field, label]) => {
-    const { amount } = sums[field];
-    const share = complete && denominator > 0
-      ? percent.format(amount / denominator)
-      : "—";
-    const note = !rows.length ? "No funding rows"
-      : !complete ? "Incomplete funding data"
-      : denominator === 0 ? "No funding to compare"
-      : "  ";
-
-    return `<article class="plan-kpi plan-funding-kpi plan-funding-${field}">
-      <span>${label}</span>
-      <strong>${share}</strong>
-      <small>${amount === null ? "Not reported" : `${money(amount)} USD`}</small>
-      <small>${note}</small>
-    </article>`;
+  const {sums,total: denominator,complete} = summarizeCountryFunding(rows);
+  const percent = new Intl.NumberFormat("en",{style:"percent",maximumFractionDigits:1});
+  const cards = [["received","Funding received"],["gap","Funding gap"]].map(([field,label]) => {
+    const {amount} = sums[field];
+    const share = complete && denominator > 0 ? percent.format(amount / denominator) : "—";
+    const note = !rows.length ? "No funding rows" : !complete ? "Incomplete funding data" : denominator === 0 ? "No funding to compare" : "of received + gap";
+    return `<article class="plan-kpi plan-funding-kpi plan-funding-${field}"><span>${label}</span><strong>${share}</strong><small>${amount === null ? "Not reported" : `${money(amount)} USD`}</small><small>${note}</small></article>`;
   }).join("");
-
-  $("country-funding-scope").textContent =
-    `${country || "All countries"} · USD · Country filter only. Bar percentages use each country's received funding plus its funding gap.`;
-
-  $("country-funding-warning").textContent = countryFunding.duplicates
-    ? `${countryFunding.duplicates} countries with duplicate funding rows were excluded.`
-    : "";
-
+  $("country-funding-scope").textContent = `${country || "All countries"} · USD · Country filter only. Bar percentages use each country's received funding plus its funding gap.`;
+  $("country-funding-warning").textContent = countryFunding.duplicates ? `${countryFunding.duplicates} countries with duplicate funding rows were excluded.` : "";
   const total = row => (row.received ?? 0) + (row.gap ?? 0);
-  const max = Math.max(1, ...rows.map(total));
-  rows.sort((a, b) => total(b) - total(a) || a.country.localeCompare(b.country));
-
+  const max = Math.max(1,...rows.map(total));
+  rows.sort((a,b) => total(b) - total(a) || a.country.localeCompare(b.country));
   const chart = $("country-funding-bars");
   $("funding-tooltip").hidden = true;
-
   chart.innerHTML = rows.length ? rows.map(row => {
     const countryTotal = total(row);
-    const share = value =>
-      value !== null &&
-      row.received !== null &&
-      row.gap !== null &&
-      countryTotal > 0
-        ? ` (${percent.format(value / countryTotal)})`
-        : "";
-
-    const detail = (label, value) =>
-      `${row.country} · ${label}: ${
-        value === null ? "Not reported" : `${money(value)} USD${share(value)}`
-      }`;
-
-    const segment = (field, label, value) => {
+    const share = value => value !== null && row.received !== null && row.gap !== null && countryTotal > 0
+      ? ` (${percent.format(value / countryTotal)})`
+      : "";
+    const detail = (label,value) => `${row.country} · ${label}: ${value === null ? "Not reported" : money(value) + " USD" + share(value)}`;
+    const segment = (field,label,value) => {
       if (!(value > 0)) return "";
-
-      const tooltip = escapeHtml(detail(label, value));
-      return `<button type="button" class="funding-segment funding-${field}"
-        style="width:${value / max * 100}%"
-        aria-label="${tooltip}" data-funding-tip="${tooltip}">
-        <span aria-hidden="true">${money(value)}${share(value)}</span>
-        <span aria-hidden="true">${money(value)}</span>
-      </button>`;
+      const tooltip = escapeHtml(detail(label,value));
+      return `<button type="button" class="funding-segment funding-${field}" style="width:${value / max * 100}%" aria-label="${tooltip}" data-funding-tip="${tooltip}"><span aria-hidden="true">${money(value)}${share(value)}</span><span aria-hidden="true">${money(value)}</span></button>`;
     };
-
-    const missing = [
-      ["Received", row.received],
-      ["Funding gap", row.gap]
-    ].filter(([, value]) => !(value > 0));
-
-    const countryTip = escapeHtml(
-      missing.map(([label, value]) => detail(label, value)).join("; ")
-    );
+    const missing = [["Received",row.received],["Funding gap",row.gap]].filter(([,value]) => !(value > 0));
     const countryLabel = missing.length
-      ? `<button type="button" class="funding-country-name"
-          aria-label="${countryTip}" data-funding-tip="${countryTip}">
-          ${escapeHtml(row.country)}
-        </button>`
+      ? `<button type="button" class="funding-country-name" aria-label="${escapeHtml(missing.map(([label,value]) => detail(label,value)).join("; "))}" data-funding-tip="${escapeHtml(missing.map(([label,value]) => detail(label,value)).join("; "))}">${escapeHtml(row.country)}</button>`
       : `<b>${escapeHtml(row.country)}</b>`;
-
-    return `<div class="funding-country-row">
-      ${countryLabel}
-      <div class="funding-stack">
-        ${segment("received", "Received", row.received)}
-        ${segment("gap", "Funding gap", row.gap)}
-      </div>
-    </div>`;
-  }).join("") : `<div class="empty-state">${
-    escapeHtml(countryFundingStatus || "No country funding rows for this selection.")
-  }</div>`;
-
+    return `<div class="funding-country-row">${countryLabel}<div class="funding-stack">${segment("received","Received",row.received)}${segment("gap","Funding gap",row.gap)}</div></div>`;
+  }).join("") : `<div class="empty-state">${escapeHtml(countryFundingStatus || "No country funding rows for this selection.")}</div>`;
   fitFundingLabels(chart);
   return cards;
 }
@@ -988,7 +1046,10 @@ function renderSectorPlan() {
   const countries = new Set(rows.map(item => item.country).filter(Boolean));
   const fundedRows = rows.filter(item => item.fundingRequired !== null).length;
   const age = summarizePlanAge(rows);
-  $("sector-plan-status").textContent = `${sectorPlans.length} live plan rows · refreshed ${new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}`;
+  $("sector-plan-badge").textContent = sectorPlanUpdatedAt ? "Updated" : "Not updated";
+  $("sector-plan-status").textContent = sectorPlanUpdatedAt
+    ? `${sectorPlans.length} plan rows · updated ${sectorPlanUpdatedAt.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}`
+    : "No updated response plan data available";
   $("plan-record-count").textContent = `${rows.length} of ${sectorPlans.length} records`;
   $("plan-kpis").innerHTML = [
     ["Priority interventions",fmtNum.format(rows.length),`${countries.size} ${countries.size === 1 ? "country" : "countries"}`],
@@ -1129,12 +1190,14 @@ function openDetail(entryId) {
 
 function renderAll() {
   renderKpis(); renderMonthly(); renderPhase(); renderRankBars("unit-bars",group("UNICEF Unit*")); renderRankBars("reach-bars",group("UNICEF Unit*","People Reached (Total)")); renderFollowup(); renderLatest(); renderTimeline(); renderRegister(); renderMap(); renderKeyMessages(); renderSectorPlan(); renderSitrep();
+  if ($("view-coverage").classList.contains("active")) renderCoverage();
 }
 function switchView(name) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active",t.dataset.view === name));
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active",v.id === `view-${name}`));
-  $("activity-filters").classList.toggle("hidden",name === "sector-plan");
-  if (name === "map") { initMap(); setTimeout(() => { map.invalidateSize(); renderMap(); },50); }
+  $("activity-filters").classList.toggle("hidden",name === "sector-plan" || name === "coverage");
+  if (name === "map") { initMap(); setTimeout(() => { map?.invalidateSize(); renderMap(); },50); }
+  if (name === "coverage") renderCoverage();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function showToast(message) { const toast = $("toast"); toast.textContent = message; toast.classList.add("show"); clearTimeout(showToast.timer); showToast.timer = setTimeout(()=>toast.classList.remove("show"),3000); }
@@ -1186,6 +1249,11 @@ $("sitrep-print").addEventListener("click",()=>window.print());
 $("dialog-close").addEventListener("click",()=>$("activity-dialog").close());
 $("activity-dialog").addEventListener("click",e=>{ if(e.target === $("activity-dialog")) $("activity-dialog").close(); });
 document.body.addEventListener("click",e=>{
+  const coverageTarget = e.target.closest("[data-coverage-country]");
+  if (coverageTarget) {
+    selectCoverage(coverageTarget.dataset.coverageCountry,coverageTarget.dataset.coverageSector);
+    return;
+  }
   const planToggle = e.target.closest("[data-plan-toggle]");
   if (planToggle) {
     const details = $(planToggle.dataset.planToggle);

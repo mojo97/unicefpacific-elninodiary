@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=20261201-34">
+  <link rel="stylesheet" href="styles.css?v=20261203-35">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to dashboard</a>
@@ -27,12 +27,13 @@
     </div>
   </header>
 
-  <div class="demo-banner" id="demo-banner"><strong>Loading:</strong> connecting Sheet.</div>
+  <div class="demo-banner" id="demo-banner"><strong>Loading:</strong> connecting to the Google Sheet.</div>
 
   <nav class="view-tabs" aria-label="Dashboard views">
     <button class="tab active" data-view="overview" type="button">Overview</button>
     <button class="tab" data-view="activities" type="button">Activity timeline</button>
     <button class="tab" data-view="map" type="button">Map</button>
+    <button class="tab" data-view="coverage" type="button">Country &amp; Sector Coverage</button>
     <button class="tab" data-view="sector-plan" type="button">Response Plan</button>
     <button class="tab" data-view="key-messages" type="button">Key messages</button>
     <button class="tab" data-view="sitrep" type="button">Situation report</button>
@@ -87,14 +88,31 @@
     </section>
 
     <section class="view" id="view-map">
-      <div class="view-intro map-intro"><div><p class="section-kicker">WHERE</p><h2>Geographic footprint</h2></div><p>Markers use country centroids</p></div>
-      <div class="map-layout"><div id="map-canvas" aria-label="Map of El Niño activities and recorded hazard events"></div><aside class="map-summary"><section class="response-plan-panel"><p class="section-kicker">COUNTRY RESPONSE PLAN</p><div id="map-response-plans" aria-live="polite"></div></section><section class="declaration-panel"><p class="section-kicker">EMERGENCY / DISASTER DECLARATION</p><div id="map-declarations" aria-live="polite"></div></section><p class="section-kicker">SELECTED FOOTPRINT</p><h3 id="map-count"></h3><div class="map-country-list-legend"><span><i class="legend-declared"></i>Declaration recorded</span><span><i class="legend-activity"></i>Activity location</span><span><i class="legend-cyclone"></i>Cyclone impact</span></div><div id="map-country-list" class="country-list"></div><div class="map-note"><strong>Map note</strong><p>Locations are indicative.</p></div></aside></div>
+      <div class="view-intro map-intro"><div><p class="section-kicker">WHERE</p><h2>Geographic footprint</h2></div><p>Markers use country centroids because the workbook has location names but no GPS fields.</p></div>
+      <div class="map-layout"><div id="map-canvas" aria-label="Map of El Niño activities and recorded hazard events"></div><aside class="map-summary"><section class="response-plan-panel"><p class="section-kicker">COUNTRY RESPONSE PLAN</p><div id="map-response-plans" aria-live="polite"></div></section><section class="declaration-panel"><p class="section-kicker">EMERGENCY / DISASTER DECLARATION</p><div id="map-declarations" aria-live="polite"></div></section><p class="section-kicker">SELECTED FOOTPRINT</p><h3 id="map-count"></h3><div class="map-country-list-legend"><span><i class="legend-declared"></i>Declaration recorded</span><span><i class="legend-activity"></i>Activity location</span><span><i class="legend-cyclone"></i>Cyclone impact</span></div><div id="map-country-list" class="country-list"></div><div class="map-note"><strong>Map note</strong><p>Locations are indicative. Add GPS fields to the workbook for exact community or facility mapping.</p></div></aside></div>
+    </section>
+
+    <section class="view" id="view-coverage">
+      <div class="view-intro"><div><p class="section-kicker">ACTIVITY DIARY ANALYSIS</p><h2>Country &amp; Sector Coverage</h2></div><p>National reporting across all dates. Figures count diary entries, not people reached.</p></div>
+      <section class="panel coverage-panel" aria-labelledby="coverage-map-title">
+        <div class="panel-heading"><div><h3 id="coverage-map-title">Regional response map</h3><p class="panel-note">Select a country marker to see its sector activity mix.</p></div></div>
+        <div id="coverage-map" aria-label="Map of country-level Activity Diary coverage"></div>
+        <div class="coverage-legend"><span class="coverage-delivered">First number: sectors with delivery logged</span><span class="coverage-none">Second number: sectors with no diary entry</span></div>
+        <p id="coverage-map-note" class="coverage-note">Markers represent countries, not activity sites.</p>
+      </section>
+      <section class="panel coverage-panel" aria-labelledby="coverage-table-title">
+        <div class="panel-heading"><div><h3 id="coverage-table-title">Diary activity by country and sector</h3><p class="panel-note">Select a cell to see the types of activities reported.</p></div></div>
+        <div class="coverage-legend" aria-label="Reporting status legend"><span class="coverage-delivered">Delivery logged</span><span class="coverage-planned">Planned only</span><span class="coverage-other">Other status</span><span class="coverage-none">No diary entry</span></div>
+        <div class="table-shell coverage-scroll" id="coverage-table"></div>
+        <p class="coverage-note" id="coverage-note">No diary entry is a reporting flag, not proof of an unmet need.</p>
+      </section>
+      <section class="panel coverage-panel" id="coverage-detail" aria-live="polite"></section>
     </section>
 
     <section class="view" id="view-sector-plan">
       <div class="plan-hero">
         <div><p class="section-kicker">UNICEF PLANNING DATA</p><h2>El Niño sector response plan</h2><p>Explore planned interventions, targets and funding requirements by country, sector and indicator.</p></div>
-        <div class="plan-hero-mark"><span>UPDATED</span><small id="sector-plan-status">Connecting to response plan</small></div>
+        <div class="plan-hero-mark"><span id="sector-plan-badge">Connecting</span><small id="sector-plan-status">Connecting to response plan</small></div>
       </div>
       <section class="plan-filter-bar" aria-label="Response plan filters">
         <label><span>Sector</span><select id="plan-sector-filter"><option value="">All sectors</option></select></label>
@@ -135,7 +153,7 @@
     <section class="view" id="view-key-messages">
       <div class="view-intro">
         <div><p class="section-kicker">COMMUNICATION RESOURCES</p><h2>El Niño key messages by sector</h2></div>
-        <p>Resources are read from the Key Messages tab in the reporting Google Sheet. Use the UNICEF Sector filter to narrow the list.</p>
+        <p>Resources are updated from the Key Messages tab in the reporting Google Sheet. Use the UNICEF Sector filter to narrow the list.</p>
       </div>
       <div id="key-message-status" class="source-status"></div>
       <div id="key-messages-groups" class="key-message-groups" aria-live="polite"></div>
@@ -165,6 +183,6 @@
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <div id="funding-tooltip" class="funding-tooltip" aria-hidden="true" hidden></div>
-  <script src="app.js?v=20261201-34"></script>
+  <script src="app.js?v=20261203-35"></script>
 </body>
 </html>

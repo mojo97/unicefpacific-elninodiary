@@ -1,4 +1,4 @@
-# Google Sheets live data — setup and update guide
+# Google Sheets data — setup and update guide
 
 The dashboard reads this Google workbook automatically:
 
@@ -16,7 +16,7 @@ The GitHub Pages dashboard cannot sign in to Google. The workbook must therefore
 
 If UNICEF policy does not allow link-accessible operational data, do not publish the dashboard publicly. Use an authenticated internal application instead.
 
-## Updating the live dashboard
+## Updating the dashboard
 
 1. Edit or paste approved records into the **Activity Diary** sheet.
 2. Keep all 21 required column headings unchanged.
@@ -37,7 +37,7 @@ The dashboard has one data control: **Refresh**. It always fetches the latest sa
 | Activity Diary header not found | Keep the sheet name **Activity Diary** and the required headings |
 | Missing-column message | Restore the exact workbook column headings |
 | Old data remain visible | Wait for Google to save, then select **Refresh** and hard-refresh the browser |
-| Live data unavailable | The live sheet could not be read; check sharing and the browser/network policy |
+| Update unavailable | The source sheet could not be read; check sharing and the browser/network policy |
 | Funding shows “Not reported” | Complete `Total Funding required (USD)` for that response-plan row; a blank is intentionally not treated as zero |
 
 The loader tolerates harmless heading differences such as `El Niño Phase*`, `El Nino Phase`, extra spaces, and missing asterisks. It still requires every reporting field to be present.

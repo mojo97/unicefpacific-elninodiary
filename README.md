@@ -2,7 +2,9 @@
 
 This is a static, GitHub Pages–ready dashboard for the UNICEF Pacific El Niño Activity Diary workbook. It provides an overview, management signals, monthly analysis, a combined timeline/register explorer, a country-level map, live key-message resources, country response plans, a UNICEF sector response-plan funding dashboard, a complete record view, and a print-ready country Situation Report.
 
-## Live supporting tabs
+## Connected supporting tabs
+
+**Country & Sector Coverage** uses only Activity Diary records across all dates. Open a country marker or country name to see its sector activity mix, or select a cell to inspect its activity types. The matrix compares country–sector pairs using sectors reported anywhere in the diary; the view does not infer needs or show all sectors mandated for each country. Ongoing, in-progress and completed entries count as delivery logged; planned and not-started entries count as planned; other statuses stay separate. Regional and multi-country entries are not assigned to national totals. A missing entry is a reporting flag only.
 
 The site reads five Google Sheet tabs whenever it loads and whenever **Refresh** is selected:
 
@@ -91,7 +93,7 @@ The map also includes a dark-blue hazard marker for the Northern Cook Islands, r
 
 The cards recalculate from the filtered response-plan rows. The children (under 18) and adult (18+) shares use the sum reported as girls, boys, women or men. The within-group shares use girls plus boys, or women plus men, respectively. Blanks are not treated as reported zeroes. Targets without an age/sex breakdown are excluded, and the totals are indicator targets, not unique people. Use non-overlapping age groups in the source sheet: age 18 belongs in the adult group.
 
-## Optional live viewer count
+## Optional current viewer count
 
 GitHub Pages cannot calculate concurrent viewers on its own because it is a static host. The header contains a viewer-count widget that stays hidden until `viewerCounterUrl` in `config.js` points to an approved analytics endpoint. The endpoint must allow browser access and return JSON containing `active`, `viewers`, or `count`, for example `{ "active": 12 }`. Use only an organisation-approved service because visitor counting can involve IP-address or device processing.
 
@@ -135,7 +137,7 @@ Because browsers block some local-file data loading, use a tiny local web server
 
 At this point the site reads the configured live Google Sheet.
 
-## Part 3 — Live Google Sheet
+## Part 3 — Google Sheets updates
 
 The dashboard is already configured to read this workbook:
 
