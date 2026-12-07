@@ -46,7 +46,19 @@ let sectorPlanUpdatedAt = null;
 const $ = (id) => document.getElementById(id);
 const fmtNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const fmtUSD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-const fmtDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const fmtDate = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC"
+});
+
+const fmtFijiDate = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Pacific/Fiji"
+});
 const formatDateValue = value => {
   const date = new Date(value);
   return !value || Number.isNaN(date.getTime()) ? "Not reported" : fmtDate.format(date);
@@ -1155,11 +1167,16 @@ function interventionList(rows) {
   const items = rows.map(row => {
     const title = String(row["Activity Title*"] || "Intervention not titled").trim();
     const description = String(row["What Was Done?*"] || "No intervention details reported.").trim();
-    const activityDate = new Date(row["Activity Date*"]);
-    const reportingDate = new Date(row["Submission Date*"]);
-    const activityDateLabel = Number.isNaN(activityDate.getTime()) ? "Not reported" : fmtDate.format(activityDate);
-    const reportingDateLabel = Number.isNaN(reportingDate.getTime()) ? "Not reported" : fmtDate.format(reportingDate);
-    return `<li><strong>${escapeHtml(title)}</strong><span>${escapeHtml(description)}</span><small class="sitrep-activity-meta"><span><b>Activity date</b>${activityDateLabel}</span><span><b>Reporting date</b>${reportingDateLabel}</span><span><b>Status</b>${escapeHtml(row["Implementation Status*"] || "Not reported")}</span></small></li>`;
+    const activityDateLabel = formatDateValue(row["Activity Date*"]);
+
+    return `<li>
+      <strong>${escapeHtml(title)}</strong>
+      <span>${escapeHtml(description)}</span>
+      <small class="sitrep-activity-meta">
+        <span><b>Activity date</b>${activityDateLabel}</span>
+        <span><b>Status</b>${escapeHtml(row["Implementation Status*"] || "Not reported")}</span>
+      </small>
+    </li>`;
   });
   return `<ul class="sitrep-intervention-list">${items.join("")}</ul>`;
 }
@@ -1221,7 +1238,7 @@ function renderSitrep() {
   const reportScope = selectedCountry ? `Country: ${selectedCountry}` : `Regional overview · ${countryNames.length} ${countryNames.length === 1 ? "country" : "countries"}`;
   $("sitrep-paper").innerHTML = `<header class="sitrep-masthead">
       <div><p class="sitrep-kicker">UNICEF PACIFIC · HUMANITARIAN REPORTING</p><h2>El Niño Situation Report</h2><p class="sitrep-period"><strong>${escapeHtml(reportScope)}</strong> · Reporting period: ${period}</p></div>
-      <div class="sitrep-mark"><img src="https://upload.wikimedia.org/wikipedia/commons/e/ed/Logo_of_UNICEF.svg" alt="UNICEF"><span>Generated ${fmtDate.format(new Date())}</span></div>
+      <div class="sitrep-mark"><img src="https://upload.wikimedia.org/wikipedia/commons/e/ed/Logo_of_UNICEF.svg" alt="UNICEF"><span>Generated ${fmtFijiDate.format(new Date())} (Fiji time)</span></div>
     </header>
     <section class="sitrep-figures" aria-label="Key figures">
       <div><strong>${fmtNum.format(rows.length)}</strong><span>reported activities</span></div>
