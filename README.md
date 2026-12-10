@@ -227,3 +227,13 @@ Public deployments do not expose individual GPS points or offer this drill-down.
 Clicking a map marker filters the register to its records. Selecting a register row isolates and zooms the map to that location or selected cluster. Clear the selection to restore the current dashboard filters. The legend includes the definitions for Urgent, High, and Verify.
 
 The access-controlled version adds an expandable row for each household assessment in a selected GPS cluster. A GPS point filters the individual assessment rows to that coordinate, and clicking a row's coordinate focuses the map there. Records at identical coordinates remain separate assessment rows but share a map pin. The public map still shows group totals only.
+# v41 — WASH priority chart
+
+Both Fiji WASH map views show a stacked priority chart below **Selected Location**. It follows the existing filters at the top (including Division → Province → Tikina); no duplicate controls were added. The chart displays the filtered assessment scope before an individual map or register selection. It counts distinct communities/villages, schools and health facilities by their recorded site priority, and household assessment records by each record's priority. Unmapped assessments remain included if they match the page filters. The public/restricted GPS settings are unchanged.
+# v42 — deploy the WASH priority chart
+
+1. Extract the ZIP. Replace `index.html`, `styles.css`, and `wash-hotspots.js` **together** in the folder your GitHub Pages workflow actually publishes. For branch-based publishing, confirm the branch and folder in **Settings → Pages**. For an Actions-based site, update the source folder used by that workflow. Do not upload only the ZIP or put its contents in a new nested folder.
+2. Keep your existing `config.js` if it contains custom feeds. No config changes are required for an existing v40 or v41 deployment.
+3. After the Pages deployment finishes, hard refresh the website and confirm the footer says **Build v42**. In **WASH Hotspots**, the stacked chart appears below **Selected Location** (beside the map on desktop and below it on small screens). It follows the existing page filters.
+4. If the footer still shows an older build or no build number, the new HTML is not being served. If it shows v42 but the chart is absent, check that `wash-hotspots.js` and `styles.css` were replaced in the same folder.
+

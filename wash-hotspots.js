@@ -256,6 +256,17 @@
     return {sites,named,needsReview,validRows};
   }
 
+  function priorityTotals(sites) {
+    const totals=Object.fromEntries(Object.keys(TYPES).map(type=>[type,{urgent:0,high:0,verify:0}]));
+    for(const site of sites) {
+      if(site.type==="household") {
+        for(const priority of Object.keys(PRIORITY)) totals.household[priority] += site.householdBand && site.householdBand!==priority ? 0 : (site.byPriority[priority]||0);
+      } else {
+        totals[site.type][site.priority]++;
+      }
+    }
+    return totals;
+  }
   function kpis(sites) {
     const p = sites.filter(prioritized);
     return {
@@ -290,7 +301,10 @@
         <div class="wash-legend">${Object.entries(TYPES).map(([type,[name,symbol]])=>`<span><i class="wash-pin wash-${type}" aria-hidden="true">${symbol}</i>${name}</span>`).join("")}</div>
         <dl class="wash-priority-definitions" aria-label="Assessment priority">${Object.keys(PRIORITY).map(p=>`<div><dt><i class="wash-priority-dot wash-marker-${p}" aria-hidden="true"></i>${label(p)}</dt><dd>${PRIORITY_DEFINITION[p]}</dd></div>`).join("")}</dl>
         <p class="wash-caption">${exactFeed?"Select a household cluster to zoom in to its recorded GPS points. Records without usable GPS remain in the register.":"Household pins show approximate GPS grid cells, grouped separately by area and priority. Individual GPS points are available only on the restricted map."} Select a marker to filter the register.</p></section>
-        <aside class="wash-detail" aria-live="polite"></aside></div>
+        <aside class="wash-sidebar">
+          <section class="wash-detail" aria-live="polite"></section>
+          <section class="wash-priority-chart" aria-label="WASH assessments by priority"></section>
+        </aside></div>
         <section class="wash-registry"><div class="wash-section-head"><div><p class="section-kicker">ASSESSMENT REGISTER</p><h3>Priority locations and follow-up</h3></div><span class="wash-count" aria-live="polite"></span></div><div class="wash-marker-filter" hidden></div><div class="wash-list"></div><div class="wash-pager"></div><div class="wash-household-register" hidden></div>
         ${hot ? '<details class="wash-review"><summary>Diary links needing review <span></span></summary><div></div></details>' : ''}
         </section>`;
@@ -348,6 +362,29 @@
     function diaryFilters(view,activity) {
       return (!control(view,"sector").value || control(view,"sector").value===activity["UNICEF Unit*"]) &&
         (!control(view,"status").value || control(view,"status").value===activity["Implementation Status*"]);
+    }
+    function renderPriorityChart(view,sites,geography) {
+      const root=view.root.querySelector(".wash-priority-chart");
+      const priorities=Object.keys(PRIORITY);
+      const names={community:"Communities / villages",school:"Schools",health:"Health facilities (HCF)",household:"Household assessments"};
+      const rows=Object.entries(priorityTotals(sites)).map(([type,counts])=>({name:names[type],counts,total:priorities.reduce((n,p)=>n+counts[p],0)}));
+      const maximum=Math.max(0,...rows.map(row=>row.total));
+      const magnitude=10**Math.floor(Math.log10(Math.max(1,maximum/4)));
+      const step=[1,2,2.5,5,10].map(n=>Math.ceil(n*magnitude)).find(n=>n>=maximum/4)||1;
+      const scale=4*step;
+      const legend=`<div class="wash-chart-legend" aria-label="Priority colors">${priorities.map(p=>`<span><i class="wash-priority-dot wash-marker-${p}" aria-hidden="true"></i>${label(p)}</span>`).join("")}</div>`;
+      root.innerHTML=`<p class="section-kicker">GEOGRAPHIC BREAKDOWN</p><h3>WASH assessments by priority</h3>
+        <p class="wash-chart-area">${esc(geography)}</p>
+        ${!everLoaded?`<p>${state==="error"?"Assessment data is unavailable.":"Loading WASH assessments…"}</p>`:`${legend}
+        ${maximum?"":"<p>No assessments match the current filters.</p>"}
+        <div class="wash-chart-bars" aria-label="Counts by assessment type and priority">
+        ${rows.map(({name,counts,total})=>`<div class="wash-chart-row">
+          <div class="wash-chart-label"><strong>${name}</strong><b>${fmt.format(total)}</b></div>
+          <div class="wash-chart-track" aria-hidden="true">${priorities.map(p=>counts[p]?`<span class="wash-marker-${p}" style="width:${counts[p]/scale*100}%"></span>`:"").join("")}</div>
+          <div class="wash-chart-counts">${priorities.map(p=>`<span>${label(p)} <b>${fmt.format(counts[p])}</b></span>`).join("")}</div>
+        </div>`).join("")}
+        <div class="wash-chart-axis" aria-hidden="true">${Array.from({length:5},(_,i)=>`<span>${fmt.format(i*step)}</span>`).join("")}</div></div>`}
+        <p class="wash-chart-note">Communities, schools and HCF are counted as sites; households as assessment records. Uses the filters above, not the selected map marker.</p>`;
     }
     function rowButtons(entries,key) {
       return entries.map(({site:s,count})=>`<li><button type="button" class="wash-site-pick" data-wash-site="${esc(s.id)}" data-wash-marker="${esc(key)}">${esc(s.type==="household"?areaLabel(s):s.name)}</button> <small>${esc(s.type==="household"?fmt.format(count)+" in this marker":areaLabel(s))}</small></li>`).join("");
@@ -454,6 +491,8 @@
         .map(s=>p&&s.type==="household"?{...s,priority:p,records:s.byPriority[p],priorityRecords:p==="verify"?0:s.byPriority[p],householdBand:p,pin:householdPlacements(s,p)[0]?.pin||null,precision:householdPrecision(s,p)}:s);
       const mapSites=scope.filter(s=>((!f("sector")&&!f("status"))||s.activities.some(a=>diaryFilters(view,a))) &&
         (f("followup")==="missing" ? api.diaryReady()&&s.type!=="household"&&!s.activities.length : f("followup")==="unmapped" ? !s.pin : f("followup")==="verify" ? s.priority==="verify" : true));
+      const geography=[f("division"),f("province"),f("tikina")].filter(Boolean).join(" › ")||"Fiji · All divisions";
+      renderPriorityChart(view,mapSites,geography);
       const k=kpis(scope);
       const note=state==="error" ? (everLoaded?"Assessment refresh failed · showing last loaded results.":"WASH assessment unavailable. Check the Google Sheet connection and select Refresh.") :
         state==="loading" ? "Connecting to the Fiji WASH assessment…" : !model.validRows ? "The assessment tab contains no recognized priority records." :
@@ -525,7 +564,7 @@
     return {refresh,render};
   }
 
-  const api = {mount,build,kpis,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed,markerGroups,markerRows,restrictedHouseholdClusters,restrictMarkers,clusterAssessmentRows};
+  const api = {mount,build,kpis,priorityTotals,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed,markerGroups,markerRows,restrictedHouseholdClusters,restrictMarkers,clusterAssessmentRows};
   if (typeof module !== "undefined" && module.exports) module.exports=api;
   else window.WashHotspots=api;
 })();
