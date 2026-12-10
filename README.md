@@ -188,7 +188,7 @@ If SharePoint blocks the embedded URL, ask the site administrator to allow your 
 - Review evidence URLs and personal information before enabling a public-facing deployment.
 # v34 — Fiji WASH Hotspots
 
-**To install:** Extract the ZIP. Upload `index.html`, `app.js`, `config.js`, `styles.css` and the **new** `wash-hotspots.js` together to the GitHub Pages publishing folder (usually the existing site root). Keep the existing `data/` folder or upload the copy supplied. Commit all files together. After deployment, hard-refresh and open **WASH Hotspots** or **Map → Fiji assessment & activity sites**. For a site with its own edits, compare them before replacing files.
+**To install:** Extract the ZIP and upload its contents to the GitHub Pages publishing folder (usually the existing site root). Keep `tikina-map.js` and `data/fiji-tikina.geojson` at their supplied paths. Commit together. After deployment, hard-refresh and check for **Build v44** in the footer. For a site with its own edits, compare them before replacing files.
 
 The current assessment feed is the WASH Cluster Fiji tab (gid `455281444`). It refreshes with the dashboard and reads the spreadsheet at runtime; no assessment records are shipped in this ZIP. The current sheet has `Division`, `Province`, `Tikina`, `Community/School/HCF`, `Priority`, `Survey findings`, `List of AssessmentType values`, `Latitude` and `Longitude`. Keep these headers in a replacement feed. Division, Province (Admin 2) and Tikina (Admin 3) filters cascade.
 
@@ -234,6 +234,14 @@ Both Fiji WASH map views show a stacked priority chart below **Selected Location
 
 1. Extract the ZIP. Replace `index.html`, `styles.css`, and `wash-hotspots.js` **together** in the folder your GitHub Pages workflow actually publishes. For branch-based publishing, confirm the branch and folder in **Settings → Pages**. For an Actions-based site, update the source folder used by that workflow. Do not upload only the ZIP or put its contents in a new nested folder.
 2. Keep your existing `config.js` if it contains custom feeds. No config changes are required for an existing v40 or v41 deployment.
-3. After the Pages deployment finishes, hard refresh the website and confirm the footer says **Build v42**. In **WASH Hotspots**, the stacked chart appears below **Selected Location** (beside the map on desktop and below it on small screens). It follows the existing page filters.
+3. After the Pages deployment finishes, hard refresh the website and confirm the footer says **Build v44**. In **WASH Hotspots**, the stacked chart appears below **Selected Location** (beside the map on desktop and below it on small screens). It follows the existing page filters.
+
+## Fiji Tikina interventions and WASH matching (v44)
+
+- WASH Hotspots uses the Fiji diary’s **Community/School/ Health Facility Name (if Applicable)** and the WASH sheet’s **Community/School/HCF**. A unique normalized name can match without a local admin label in the diary. Use matching names; formatting differences are normalized, but spelling differences are not guessed. Duplicate names use admin information to disambiguate when possible. Explicit conflicts and ambiguous links are not assigned.
+- On **Map → Fiji · Tikina interventions**, both the counts and sector choices come from diary entries, including sites not assessed by WASH. The named location shown in the list is the diary field, and clicking an activity opens its original diary record.
+- The map uses a Tikina recorded in the diary first. When it is absent, a confirmed match to a named community, school or health facility in `Hotspots_WASH` provides Division, Province and Tikina automatically. Using this geography does not add WASH assessment records to the intervention counts. Household records are not used for this lookup.
+- For sites outside `Hotspots_WASH`, record **Tikina** (optional column, alias **Admin 3**), plus **Province** and **Division** when needed to distinguish duplicate names. Alternatively enter `Tikina: Ba` in **Location / Admin Area**. An optional `fijiTikinaSiteDirectory` in `config.js` can hold extra verified names. Unconfirmed entries are listed separately and not counted on the map.
+- The simplified public tikina polygons are sourced from [UNOSAT’s Fiji administrative boundary layer](https://unosat-geodrr.cern.ch/data/rest/services/Hosted/FJI_Admin_HDX/FeatureServer/3) (POPGIS, Fiji Islands Bureau of Statistics, PCRAFI). Boundaries are for reference, not a facility GPS location. No WASH records or household GPS points are bundled.
 4. If the footer still shows an older build or no build number, the new HTML is not being served. If it shows v42 but the chart is absent, check that `wash-hotspots.js` and `styles.css` were replaced in the same folder.
 

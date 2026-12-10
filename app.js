@@ -1262,14 +1262,19 @@ function renderAll() {
   renderKpis(); renderMonthly(); renderPhase(); renderRankBars("unit-bars",group("UNICEF Unit*")); renderRankBars("reach-bars",group("UNICEF Unit*","People Reached (Total)")); renderFollowup(); renderLatest(); renderTimeline(); renderRegister(); renderMap(); renderKeyMessages(); renderSectorPlan(); renderSitrep();
   if ($("view-coverage").classList.contains("active")) renderCoverage();
   washHotspots.render();
+  renderTikinaIfVisible();
+}
+function renderTikinaIfVisible() {
+  if ($("view-map").classList.contains("active") && !$("tikina-map-content").hidden)
+    tikinaMap.render(metadata.isDemo ? [] : allActivities);
 }
 function syncMapPanels() {
-  const sites = $("wash-map-mode").value === "sites";
-  $("wash-site-map").hidden = !sites;
-  $("country-map-content").hidden = sites;
+  const tikina = $("map-view-mode").value === "tikina";
+  $("tikina-map-content").hidden = !tikina;
+  $("country-map-content").hidden = tikina;
   if (!$("view-map").classList.contains("active")) return;
-  $("activity-filters").classList.toggle("hidden",sites);
-  if (sites) washHotspots.render();
+  $("activity-filters").classList.toggle("hidden",tikina);
+  if (tikina) renderTikinaIfVisible();
   else { initMap(); setTimeout(() => { if (!$("country-map-content").hidden) { map?.invalidateSize(); renderMap(); } },50); }
 }
 function switchView(name) {
@@ -1303,9 +1308,11 @@ async function loadViewerCount() {
 const washHotspots = WashHotspots.mount({
   get:$, read:fetchCsvRows, escape:escapeHtml, safeUrl:directUrl, date:formatDateValue,
   settings:config.googleSheets?.washHotspots || {}, getDiary:()=>allActivities,
-  diaryReady:()=>!metadata.isDemo, openHotspots:()=>switchView("hotspots")
+  diaryReady:()=>!metadata.isDemo, openHotspots:()=>switchView("hotspots"), onLocationsChanged:renderTikinaIfVisible
 });
-$("wash-map-mode").addEventListener("change",syncMapPanels);
+const tikinaMap = TikinaMap.mount({get:$,escape:escapeHtml,date:formatDateValue,siteField:WashHotspots.SITE_FIELD,
+  ready:()=>!metadata.isDemo, siteDirectory:config.fijiTikinaSiteDirectory || [], activityAreas:washHotspots.activityAreas});
+$("map-view-mode").addEventListener("change",syncMapPanels);
 document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click",()=>switchView(tab.dataset.view)));
 document.querySelectorAll("[data-go-view]").forEach(button => button.addEventListener("click",()=>switchView(button.dataset.goView)));
 document.querySelectorAll("[data-activity-layout]").forEach(button => button.addEventListener("click",()=>{

@@ -243,10 +243,13 @@
         const a=normalize(row[field]), b=normalize(value);
         return !a || !b || a===b || (" "+a+" ").includes(" "+b+" ") || (" "+b+" ").includes(" "+a+" ");
       });
-      let matches = byId || sameName.filter(site=>bestDepth(site)>=0);
+      let matches = byId || sameName;
       if (!byId && matches.length>1) {
-        const depth = Math.min(...matches.map(bestDepth));
-        matches=matches.filter(site=>bestDepth(site)===depth);
+        const supported = matches.filter(site=>bestDepth(site)>=0);
+        if (supported.length) {
+          const depth = Math.min(...supported.map(bestDepth));
+          matches=supported.filter(site=>bestDepth(site)===depth);
+        }
       }
       matches=matches.filter(compatible);
       if (matches.length===1) matches[0].activities.push(row);
@@ -282,7 +285,7 @@
     const exactFeed = restrictedFeed(api.settings.restrictedHouseholdDataUrl,window.location);
     let rows = [], state = "loading", everLoaded = false, request, model, currentDiary;
     let reportedSources = [], sourceState = "loading";
-    const views = [init("wash-hotspots",true),init("wash-site-map",false)];
+    const views = [init("wash-hotspots",true)];
     const active = view => api.get(view.hot ? "view-hotspots" : "view-map").classList.contains("active") && !view.root.hidden;
     const matchLabel = site => site.type==="household" ? "Aggregated assessment records" :
       site.activities.some(a=>activityStatus(a["Implementation Status*"])==="reported") ? "Ongoing or completed reported" :
@@ -469,11 +472,18 @@
         <h4>Matched Activity Diary entries</h4>${rows?`<ul class="wash-activities">${rows}</ul>`:`<p>${site.activities.length ? "No matched entries for these diary filters." : esc(matchLabel(site))+"."}</p>`}`}
         ${view.hot ? "" : `<button class="wash-site-pick" type="button" data-wash-open="${esc(site.id)}">Open in WASH Hotspots</button>`}`;
     }
+    function getModel() {
+      const diary = api.getDiary();
+      if (!model || currentDiary!==diary) {model=build(rows,diary,Boolean(exactFeed));currentDiary=diary;}
+      return model;
+    }
+    function activityAreas() {
+      return matchedActivityAreas(getModel());
+    }
     function update(view) {
       if (!active(view)) return;
       const diary = api.getDiary();
-      if (!model || currentDiary!==diary) {model=build(rows,diary,Boolean(exactFeed));currentDiary=diary;}
-      const sites=model.sites;
+      const sites=getModel().sites;
       const f=key=>control(view,key)?.value||"";
       options(view,"division","All divisions",values(sites.map(s=>s.division)));
       const divSites=sites.filter(s=>!f("division")||s.division===f("division"));
@@ -549,7 +559,7 @@
           const result=await api.read({...api.settings,dataUrl:exactFeed||api.settings.dataUrl,redirect:exactFeed?"error":"follow",signal:AbortSignal.timeout(12000)},REQUIRED);
           rows=result;model=null;everLoaded=true;state="ok";
         } catch(error) {state="error";console.warn("Fiji WASH assessment:",error.message);}
-        finally {render();}
+        finally {render();api.onLocationsChanged?.();}
       })();
       const loadSources=(async()=>{
         try {
@@ -561,10 +571,18 @@
       request=Promise.allSettled([loadRows,loadSources]).finally(()=>{request=null;});
       return request;
     }
-    return {refresh,render};
+    return {refresh,render,activityAreas};
   }
 
-  const api = {mount,build,kpis,priorityTotals,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed,markerGroups,markerRows,restrictedHouseholdClusters,restrictMarkers,clusterAssessmentRows};
+  function matchedActivityAreas(model) {
+    const matches = new Map();
+    for (const {type,division,province,tikina,activities} of model.sites) {
+      if (type === "household" || !division || !province || !tikina) continue;
+      for (const row of activities) matches.set(row,{division,province,tikina});
+    }
+    return matches;
+  }
+  const api = {mount,build,kpis,priorityTotals,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed,markerGroups,markerRows,restrictedHouseholdClusters,restrictMarkers,clusterAssessmentRows,matchedActivityAreas};
   if (typeof module !== "undefined" && module.exports) module.exports=api;
   else window.WashHotspots=api;
 })();

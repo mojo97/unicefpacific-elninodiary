@@ -2,6 +2,8 @@
 window.DIARY_CONFIG = {
   mode: "google-sheets",
   refreshMinutes: 5,
+  // Optional additional verified site references for locations outside Hotspots_WASH.
+  fijiTikinaSiteDirectory: [],
   /* Optional approved endpoint returning JSON such as { "active": 12 }. */
   viewerCounterUrl: "",
   hazardEvents: [
