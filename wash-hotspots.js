@@ -7,10 +7,9 @@
   const NAME_HEADERS = ["Community/School/HCF"];
   const REQUIRED = [...NAME_HEADERS,"Priority","Division","Province","Tikina","List of AssessmentType values"];
   const TYPES = {
-    community:["Community / village","●"], school:["School","S"], health:["Health facility","+"], household:["Household GPS coverage (aggregated)","H"]
+    community:["Community / village","●"], school:["School","S"], health:["Health facility","+"], household:["Household assessments","H"]
   };
   const PRIORITY = {urgent:3,high:2,verify:1};
-  const anchors = {central:[-18.02,178.56],western:[-17.65,177.24],northern:[-16.37,179.04],eastern:[-18.17,179.28],other:[-17.15,178.7]};
   const byName = (a,b) => a.localeCompare(b,undefined,{numeric:true});
   const values = array => [...new Set(array.filter(Boolean))].sort(byName);
   const get = (row, ...aliases) => {
@@ -86,12 +85,33 @@
     return out;
   }
   function householdPlacements(site, band="all") {
-    const gps=site.householdGrid[band] || [];
-    const remaining=site.records-gps.reduce((sum,item)=>sum+item.count,0);
-    return [...gps.map(item=>({...item,kind:"gps"})),...(remaining>0?[{pin:site.pin,count:remaining,kind:"reference"}]:[])];
+    if(site.householdExact) return site.householdExact[band] || [];
+    return (site.householdGrid[band] || []).map(item=>({...item,kind:"gps"}));
   }
-
-  function build(rows, diary) {
+  function exactPlacements(points) {
+    const bands={all:new Map(),urgent:new Map(),high:new Map(),verify:new Map()};
+    for(const {point,priority} of points) {
+      if(!point) continue;
+      for(const band of ["all",priority]) {
+        const key=point.join(","), cells=bands[band], current=cells.get(key);
+        if(current) current.count++;
+        else cells.set(key,{pin:point,count:1,kind:"exact"});
+      }
+    }
+    return Object.fromEntries(Object.entries(bands).map(([band,cells])=>[band,[...cells.values()]]));
+  }
+  function restrictedFeed(value, location) {
+    if(!clean(value)) return "";
+    try {
+      const url=new URL(value,location.href);
+      if(url.origin!==location.origin || url.protocol!=="https:" || /(?:^|\.)github\.io$/i.test(url.hostname) || url.username || url.password) return "";
+      return url.href;
+    } catch { return ""; }
+  }
+  const householdPrecision = (site,band="all") => site.householdExact ?
+    (site.householdExact[band].length?"Recorded household GPS":"No usable GPS") :
+    (site.householdGrid[band].length?"Approximate GPS area":"No public pin");
+  function build(rows, diary, exactHouseholds=false) {
     const grouped = new Map();
     let validRows = 0;
     for (const row of rows) {
@@ -131,12 +151,12 @@
     }
     const sites = [...grouped.values()].sort((a,b)=>PRIORITY[b.priority]-PRIORITY[a.priority]||byName(a.name,b.name));
     for (const site of sites) {
-      const division = normalize(site.division).replace(/ division$/,"");
       if (site.type === "household") {
-        site.householdGrid=householdGrid(site.points);
-        site.pin=anchors[division] || anchors.other;
-        site.precision=site.householdGrid.all.length ? "Household GPS grid · ~11 km" : "Division reference point";
-        delete site.points; // only eligible cell centres retained; no household GPS points
+        if(exactHouseholds) site.householdExact=exactPlacements(site.points);
+        else site.householdGrid=householdGrid(site.points);
+        site.pin=householdPlacements(site)[0]?.pin || null;
+        site.precision=householdPrecision(site);
+        delete site.points;
         continue;
       }
       const exact = new Map(site.points.filter(p=>p.approved).map(p=>[p.point.join(","),p.point]));
@@ -193,6 +213,7 @@
 
   function mount(api) {
     const esc = api.escape, fmt = new Intl.NumberFormat("en");
+    const exactFeed = restrictedFeed(api.settings.restrictedHouseholdDataUrl,window.location);
     let rows = [], state = "loading", everLoaded = false, request, model, currentDiary;
     let reportedSources = [], sourceState = "loading";
     const views = [init("wash-hotspots",true),init("wash-site-map",false)];
@@ -211,8 +232,8 @@
         ${hot ? '<div class="wash-kpis" aria-label="Priority locations in the selected area"></div>' : '<p class="wash-scope">Fiji only · Assessment sites appear even without a matched Activity Diary entry. Only linked diary entries appear in site details.</p>'}
         <div class="wash-filters">${select("division","Division (Admin 1)")}${select("province","Province (Admin 2)")}${select("tikina","Tikina (Admin 3)")}${select("type","Site type")}${select("priority","Assessment priority")}${select("sector","Diary sector")}${select("status","Diary status")}${hot ? select("followup","Follow-up") : ""}${search()}</div>
         <div class="wash-layout"><section class="wash-map-panel"><div class="wash-canvas" aria-label="Fiji assessment and activity site map"></div>
-        <div class="wash-legend">${Object.entries(TYPES).map(([type,[name,symbol]])=>`<span><i class="wash-pin wash-${type}" aria-hidden="true">${symbol}</i>${name}</span>`).join("")}<span><i class="wash-pin wash-household" aria-hidden="true">H*</i>Household division reference</span></div>
-        <p class="wash-caption">Household GPS coverage uses ~11 km grid cells with at least five distinct GPS locations. Smaller groups or records without GPS use a division reference marker. No marker shows an individual household address.</p></section>
+        <div class="wash-legend">${Object.entries(TYPES).map(([type,[name,symbol]])=>`<span><i class="wash-pin wash-${type}" aria-hidden="true">${symbol}</i>${name}</span>`).join("")}</div>
+        <p class="wash-caption">${exactFeed?"Household pins use recorded GPS. Records without usable GPS remain in the register.":"Household pins show approximate GPS coverage. Records without enough GPS data for a public pin remain in the register."} Hover for a summary or select a marker to open its list.</p></section>
         <aside class="wash-detail" aria-live="polite"></aside></div>
         <section class="wash-registry"><div class="wash-section-head"><div><p class="section-kicker">ASSESSMENT REGISTER</p><h3>Priority locations and follow-up</h3></div><span class="wash-count"></span></div><div class="wash-list"></div><div class="wash-pager"></div>
         ${hot ? '<details class="wash-review"><summary>Diary links needing review <span></span></summary><div></div></details>' : ''}
@@ -250,8 +271,8 @@
       return (!control(view,"sector").value || control(view,"sector").value===activity["UNICEF Unit*"]) &&
         (!control(view,"status").value || control(view,"status").value===activity["Implementation Status*"]);
     }
-    function rowButtons(sites) {
-      return sites.map(s=>`<li><button type="button" class="wash-site-pick" data-wash-site="${esc(s.id)}">${esc(s.name)}</button> <small>${esc(areaLabel(s))}</small></li>`).join("");
+    function rowButtons(entries) {
+      return entries.map(({site:s,count})=>`<li><button type="button" class="wash-site-pick" data-wash-site="${esc(s.id)}">${esc(s.type==="household"?areaLabel(s):s.name)}</button> <small>${esc(s.type==="household"?fmt.format(count)+" in this marker":areaLabel(s))}</small></li>`).join("");
     }
     function markers(view,sites) {
       const canvas=view.root.querySelector(".wash-canvas");
@@ -268,23 +289,24 @@
       const bucket = (s,placement) => {
         const {pin,kind,count}=placement, id=pin.join(",")+"|"+s.type+"|"+kind;
         if(!groups.has(id)) groups.set(id,{pin,type:s.type,kind,sites:[],count:0});
-        groups.get(id).sites.push(s); groups.get(id).count+=count;
+        groups.get(id).sites.push({site:s,count}); groups.get(id).count+=count;
       };
       sites.filter(s=>s.pin).forEach(s=>{
         const placements=s.type==="household" ? householdPlacements(s,s.householdBand) : [{pin:s.pin,kind:"site",count:1}];
         placements.forEach(p=>bucket(s,p));
       });
-      const signature=JSON.stringify([...groups].map(([k,g])=>[k,g.count,g.sites.map(s=>[s.id,s.records,s.precision])]));
+      const signature=JSON.stringify([...groups].map(([k,g])=>[k,g.count,g.sites.map(({site:s,count})=>[s.id,s.name,count,s.precision])]));
       if (view.camera===signature) return;
       view.camera=signature; view.layer.clearLayers();
       const offset = {community:[-13,-11],school:[13,-11],health:[-13,11],household:[13,11]};
       for(const {pin,type,kind,count,sites:group} of groups.values()) {
-        const [dx,dy] = group.every(s=>s.precision==="Approved exact point") ? [0,0] : offset[type];
-        const title = `${type==="household" ? (kind==="gps"?"Household GPS grid":"Household division reference")+" · "+fmt.format(count)+" assessment records" : TYPES[type][0]+" · "+group.length+" assessed "+(group.length===1?"site":"sites")}`;
-        const icon=L.divIcon({className:"wash-map-symbol",iconSize:[35,35],iconAnchor:[17-dx,17-dy],html:`<span class="wash-pin wash-${type}">${kind==="reference"?"H*":TYPES[type][1]}${group.length>1 && type!=="household" ? `<small>${group.length}</small>` : ""}</span>`});
-        const marker=L.marker(pin,{icon,title,alt:title}).addTo(view.layer);
-        if(group.length===1) {marker.bindTooltip(esc(title)); marker.on("click",()=>{view.selected=group[0].id;update(view);});}
-        else marker.bindPopup(`<strong>${esc(title)}</strong><ul class="wash-popup-list">${rowButtons(group)}</ul>`,{maxHeight:225});
+        const [dx,dy] = kind==="exact" || group.every(({site:s})=>s.precision==="Approved exact point") ? [0,0] : offset[type];
+        const title = `${type==="household" ? "Household assessments · "+fmt.format(count)+(count===1?" record":" records") : TYPES[type][0]+" · "+group.length+" assessed "+(group.length===1?"site":"sites")}`;
+        const icon=L.divIcon({className:"wash-map-symbol",iconSize:[35,35],iconAnchor:[17-dx,17-dy],html:`<span class="wash-pin wash-${type}">${TYPES[type][1]}${count>1 ? `<small>${fmt.format(count)}</small>` : ""}</span>`});
+        const marker=L.marker(pin,{icon}).addTo(view.layer);
+        marker.getElement()?.setAttribute("aria-label",title);
+        marker.bindTooltip(esc(title));
+        marker.bindPopup(`<strong>${esc(title)}</strong><ul class="wash-popup-list">${rowButtons(group)}</ul>`,{maxHeight:225});
       }
       if(groups.size) view.map.fitBounds([...groups.values()].map(g=>g.pin),{padding:[34,34],maxZoom:11});
       else view.map.setView([-17.6,178.25],7);
@@ -309,7 +331,7 @@
     function update(view) {
       if (!active(view)) return;
       const diary = api.getDiary();
-      if (!model || currentDiary!==diary) {model=build(rows,diary);currentDiary=diary;}
+      if (!model || currentDiary!==diary) {model=build(rows,diary,Boolean(exactFeed));currentDiary=diary;}
       const sites=model.sites;
       const f=key=>control(view,key)?.value||"";
       options(view,"division","All divisions",values(sites.map(s=>s.division)));
@@ -325,7 +347,7 @@
       const q=normalize(f("query"));
       const p=f("priority");
       const scope=provSites.filter(s=>(!f("tikina")||s.tikina===f("tikina"))&&(!f("type")||s.type===f("type"))&&(!p||(s.type==="household" ? s.byPriority[p] : s.priority===p))&&(!q||normalize(s.name+" "+areaLabel(s)).includes(q)))
-        .map(s=>p&&s.type==="household"?{...s,priority:p,records:s.byPriority[p],priorityRecords:p==="verify"?0:s.byPriority[p],householdBand:p,precision:s.householdGrid[p].length?"Household GPS grid · ~11 km":"Division reference point"}:s);
+        .map(s=>p&&s.type==="household"?{...s,priority:p,records:s.byPriority[p],priorityRecords:p==="verify"?0:s.byPriority[p],householdBand:p,pin:householdPlacements(s,p)[0]?.pin||null,precision:householdPrecision(s,p)}:s);
       const filtered=scope.filter(s=>((!f("sector")&&!f("status"))||s.activities.some(a=>diaryFilters(view,a))) &&
         (f("followup")==="missing" ? api.diaryReady()&&s.type!=="household"&&!s.activities.length : f("followup")==="unmapped" ? !s.pin : f("followup")==="verify" ? s.priority==="verify" : true));
       const k=kpis(scope);
@@ -357,8 +379,8 @@
       if(request) return request;
       const loadRows=(async()=>{
         try {
-          if (!api.settings.dataUrl) throw Error("No WASH assessment connection configured");
-          const result=await api.read({...api.settings,signal:AbortSignal.timeout(12000)},REQUIRED);
+          if (!exactFeed && !api.settings.dataUrl) throw Error("No WASH assessment connection configured");
+          const result=await api.read({...api.settings,dataUrl:exactFeed||api.settings.dataUrl,redirect:exactFeed?"error":"follow",signal:AbortSignal.timeout(12000)},REQUIRED);
           rows=result;model=null;everLoaded=true;state="ok";
         } catch(error) {state="error";console.warn("Fiji WASH assessment:",error.message);}
         finally {render();}
@@ -376,7 +398,7 @@
     return {refresh,render};
   }
 
-  const api = {mount,build,kpis,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements};
+  const api = {mount,build,kpis,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed};
   if (typeof module !== "undefined" && module.exports) module.exports=api;
   else window.WashHotspots=api;
 })();

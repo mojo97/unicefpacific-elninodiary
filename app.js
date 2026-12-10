@@ -226,7 +226,7 @@ async function fetchCsvRows(sheetConfig, requiredHeaders) {
   const url = String(sheetConfig?.dataUrl || "").trim();
   if (!url) return [];
   const separator = url.includes("?") ? "&" : "?";
-  const response = await fetch(`${url}${separator}_=${Date.now()}`, { cache: "no-store", signal: sheetConfig.signal });
+  const response = await fetch(`${url}${separator}_=${Date.now()}`, { cache: "no-store", signal: sheetConfig.signal, redirect: sheetConfig.redirect || "follow" });
   if (!response.ok) throw new Error(`Google Sheets returned ${response.status}.`);
   return parseCsvRows(await response.text(),requiredHeaders);
 }
