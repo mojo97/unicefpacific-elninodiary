@@ -1,0 +1,309 @@
+/* Fiji WASH assessment and Activity Diary linkage. No source records are bundled. */
+(() => {
+  "use strict";
+  const normalize = value => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+  const clean = value => String(value ?? "").trim();
+  const SITE_FIELD = "Community/School/ Health Facility Name (if Applicable)";
+  const NAME_HEADERS = ["Community/School/HCF"];
+  const REQUIRED = [...NAME_HEADERS,"Priority","Division","Province","Tikina","List of AssessmentType values"];
+  const TYPES = {
+    community:["Community / village","●"], school:["School","S"], health:["Health facility","+"], household:["Households (aggregated)","H"]
+  };
+  const PRIORITY = {urgent:3,high:2,verify:1};
+  const anchors = {central:[-18.02,178.56],western:[-17.65,177.24],northern:[-16.37,179.04],eastern:[-18.17,179.28],other:[-17.15,178.7]};
+  const byName = (a,b) => a.localeCompare(b,undefined,{numeric:true});
+  const values = array => [...new Set(array.filter(Boolean))].sort(byName);
+  const get = (row, ...aliases) => {
+    const allowed = aliases.map(normalize);
+    for (const [key,value] of Object.entries(row)) if (allowed.includes(normalize(key)) && clean(value)) return clean(value);
+    return "";
+  };
+  const label = priority => priority ? priority[0].toUpperCase()+priority.slice(1) : "Not specified";
+  const keyOf = s => [s.division,s.province,s.tikina].map(normalize).join("|");
+  const number = v => clean(v) === "" ? NaN : Number(v);
+  const coord = row => {
+    const lat = number(get(row,"Latitude","Lat")), raw = number(get(row,"Longitude","Lon","Lng"));
+    const lon = raw < 0 ? raw+360 : raw;
+    return lat >= -22 && lat <= -11 && lon >= 172 && lon <= 185 ? [lat,lon] : null;
+  };
+  const approved = row => /^(yes|true|approved)$/.test(normalize(get(row,"Publish exact point","Public Map Approved","Approved for Public Map")));
+  const areaLabel = s => [s.division,s.province,s.tikina].filter(Boolean).join(" · ") || "Admin area not recorded";
+  const prioritized = s => PRIORITY[s.priority] >= PRIORITY.high;
+  const siteNameKey = (name,type) => type === "community" ? normalize(name).replace(/ (?:village|community)$/,"") : normalize(name);
+  const statusKey = value => normalize(value);
+  const activityStatus = value => {
+    const s = statusKey(value);
+    return /^(?:planned|not started)$/.test(s) ? "planned" :
+      /^(?:ongoing|on going|in progress|completed|complete)$/.test(s) ? "reported" : "other";
+  };
+  function assessmentType(value, name) {
+    const src = normalize(value), n = normalize(name);
+    const out = [];
+    if (/\b(?:school|kindergarten)\b/.test(src)) out.push("school");
+    if (/\b(?:hcf|health facility|health centre|health center|clinic|hospital|nursing station)\b/.test(src)) out.push("health");
+    if (/\bhouseholds?\b/.test(src)) out.push("household");
+    if (!out.includes("school") && !out.includes("health")) {
+      if (/\b(?:primary school|secondary school|kindergarten|college|school)\b/.test(n) && !out.includes("household")) out.push("school");
+      else if (/\b(?:health cent(?:re|er)|nursing station|hospital|clinic|health facility)\b/.test(n) && !out.includes("household")) out.push("health");
+      else if (!out.includes("household") || /\b(?:community source)\b/.test(src)) out.push("community");
+    }
+    return values(out);
+  }
+
+  function build(rows, diary) {
+    const grouped = new Map();
+    let validRows = 0;
+    for (const row of rows) {
+      const country = get(row,"Country");
+      if (country && normalize(country) !== "fiji") continue;
+      const name = get(row,...NAME_HEADERS), priority = normalize(get(row,"Priority"));
+      if (!PRIORITY[priority]) continue;
+      const area = {division:get(row,"Division","Admin 1"),province:get(row,"Province","Admin 2"),tikina:get(row,"Tikina","Admin 3")};
+      const src = get(row,"List of AssessmentType values","AssessmentType","Assessment Type");
+      const siteId = get(row,"Site ID","Facility ID","Location ID");
+      const types=assessmentType(src,name).filter(type=>type==="household"||normalize(name));
+      if(!types.length) continue;
+      validRows++;
+      for (const type of types) {
+        const nameKey = siteNameKey(name,type);
+        const id = [keyOf(area),type,type === "household" ? "" : normalize(siteId)||nameKey].join("|");
+        if (!grouped.has(id)) grouped.set(id,{...area,id,type,name:type==="household" ? "Household assessments" : name,priority,siteIds:new Set(),names:new Set(),points:[],findings:new Set(),activities:[],records:0,priorityRecords:0,byPriority:{}});
+        const site = grouped.get(id);
+        if (PRIORITY[priority] > PRIORITY[site.priority]) site.priority = priority;
+        site.records++;
+        site.byPriority[priority]=(site.byPriority[priority]||0)+1;
+        if (PRIORITY[priority] >= PRIORITY.high) site.priorityRecords++;
+        if (type === "household") continue; // no household name, findings, ID or GPS in the view model
+        site.names.add(normalize(name));
+        site.names.add(nameKey);
+        if (siteId) site.siteIds.add(normalize(siteId));
+        const point = coord(row);
+        if (point) site.points.push({point,approved:approved(row)});
+        const finding = get(row,"Survey findings","Assessment findings");
+        if (finding) site.findings.add(finding);
+      }
+    }
+    const sites = [...grouped.values()].sort((a,b)=>PRIORITY[b.priority]-PRIORITY[a.priority]||byName(a.name,b.name));
+    for (const site of sites) {
+      const exact = new Map(site.points.filter(p=>p.approved).map(p=>[p.point.join(","),p.point]));
+      const cells = new Map(site.points.map(({point})=>{
+        const cell = point.map(n=>Math.round(n*10)/10);
+        return [cell.join(","),cell];
+      }));
+      const division = normalize(site.division).replace(/ division$/,"");
+      site.pin = site.type === "household" ? anchors[division] || anchors.other : exact.size===1 ? [...exact.values()][0] : cells.size===1 ? [...cells.values()][0] : null;
+      site.precision = site.type === "household" ? "Division reference point" : exact.size === 1 ? "Approved exact point" : site.pin ? "Approximate area · ~11 km grid" : site.points.length ? "Conflicting coordinates" : "Coordinates missing";
+      delete site.points;
+    }
+    const index = new Map(), ids = new Map(), needsReview = [];
+    for (const site of sites) {
+      for (const name of site.names) { if(!index.has(name)) index.set(name,new Set()); index.get(name).add(site); }
+      for (const id of site.siteIds) { if(!ids.has(id)) ids.set(id,new Set()); ids.get(id).add(site); }
+    }
+    let named = 0;
+    for (const row of diary) {
+      if (normalize(row["Country*"]) !== "fiji") continue;
+      const name = normalize(row[SITE_FIELD]), id = normalize(row["Site ID"]);
+      if ((!name || /^(?:n a|na|not applicable|none|unknown|tbc|tbd)$/.test(name)) && !id) continue;
+      named++;
+      const geo = [row["Admin 1"],row["Admin 2"],row["Admin 3"],row["Location / Admin Area"]].map(normalize).filter(Boolean);
+      const contains = part => geo.some(a => (" "+a+" ").includes(" "+part+" "));
+      const byId = id ? [...(ids.get(id)||[])] : null;
+      const sameName = [...new Set([...(index.get(name)||[]),...(index.get(siteNameKey(name,"community"))||[])])];
+      const bestDepth = site => [site.tikina,site.province,site.division].map(normalize).findIndex(part=>part && contains(part));
+      const compatible = site => [["Admin 1",site.division],["Admin 2",site.province],["Admin 3",site.tikina]].every(([field,value])=>{
+        const a=normalize(row[field]), b=normalize(value);
+        return !a || !b || a===b || (" "+a+" ").includes(" "+b+" ") || (" "+b+" ").includes(" "+a+" ");
+      });
+      let matches = byId || sameName.filter(site=>bestDepth(site)>=0);
+      if (!byId && matches.length>1) {
+        const depth = Math.min(...matches.map(bestDepth));
+        matches=matches.filter(site=>bestDepth(site)===depth);
+      }
+      matches=matches.filter(compatible);
+      if (matches.length===1) matches[0].activities.push(row);
+      else needsReview.push({row,reason:matches.length>1 ? "Ambiguous site match" : id ? "Site ID could not be confirmed" : sameName.length ? "Admin area could not be confirmed" : "Site name not in the assessment"});
+    }
+    for (const site of sites) site.activities.sort((a,b)=>clean(b["Activity Date*"]).localeCompare(clean(a["Activity Date*"])));
+    return {sites,named,needsReview,validRows};
+  }
+
+  function kpis(sites) {
+    const p = sites.filter(prioritized);
+    return {
+      community:p.filter(s=>s.type==="community").length, school:p.filter(s=>s.type==="school").length,
+      health:p.filter(s=>s.type==="health").length,
+      household:p.filter(s=>s.type==="household").reduce((sum,s)=>sum+s.priorityRecords,0),
+      verify:sites.filter(s=>s.priority==="verify").length
+    };
+  }
+
+  function mount(api) {
+    const esc = api.escape, fmt = new Intl.NumberFormat("en");
+    let rows = [], state = "loading", everLoaded = false, request, model, currentDiary;
+    const views = [init("wash-hotspots",true),init("wash-site-map",false)];
+    const active = view => api.get(view.hot ? "view-hotspots" : "view-map").classList.contains("active") && !view.root.hidden;
+    const matchLabel = site => site.type==="household" ? "Aggregated assessment records" :
+      site.activities.some(a=>activityStatus(a["Implementation Status*"])==="reported") ? "Ongoing or completed reported" :
+      site.activities.some(a=>activityStatus(a["Implementation Status*"])==="planned") ? "Planned activity reported" :
+      site.activities.length ? "Other status reported" : !api.diaryReady() ? "Activity Diary unavailable" : "No matched diary update";
+    function init(id,hot) {
+      const root = api.get(id);
+      const search = () => '<label class="wash-search">Find an assessed site<input data-wash="query" type="search" placeholder="Search site or area"></label>';
+      const select = (key,label) => `<label>${label}<select data-wash="${key}"></select></label>`;
+      root.innerHTML = `<div class="wash-connection" role="status"></div>
+        <p class="wash-scope">Source: <strong>WASH El Nino Assessments(Household, Community water sources, KII, School, HCF), WAF 2022 Water sources assessment</strong></p>
+        ${hot ? '<div class="wash-kpis" aria-label="Priority locations in the selected area"></div>' : '<p class="wash-scope">Fiji only · Assessment sites appear even without a matched Activity Diary entry. Only linked diary entries appear in site details.</p>'}
+        <div class="wash-filters">${select("division","Division (Admin 1)")}${select("province","Province (Admin 2)")}${select("tikina","Tikina (Admin 3)")}${select("type","Site type")}${select("priority","Assessment priority")}${select("sector","Diary sector")}${select("status","Diary status")}${hot ? select("followup","Follow-up") : ""}${search()}</div>
+        <div class="wash-layout"><section class="wash-map-panel"><div class="wash-canvas" aria-label="Fiji assessment and activity site map"></div>
+        <div class="wash-legend">${Object.entries(TYPES).map(([type,[name,symbol]])=>`<span><i class="wash-pin wash-${type}" aria-hidden="true">${symbol}</i>${name}</span>`).join("")}</div>
+        <p class="wash-caption">Approximate markers use an 11 km grid. Household markers show division reference points, never household addresses. Sites without a usable pin stay in the list.</p></section>
+        <aside class="wash-detail" aria-live="polite"></aside></div>
+        <section class="wash-registry"><div class="wash-section-head"><div><p class="section-kicker">ASSESSMENT REGISTER</p><h3>Priority locations and follow-up</h3></div><span class="wash-count"></span></div><div class="wash-list"></div><div class="wash-pager"></div>
+        ${hot ? '<details class="wash-review"><summary>Diary links needing review <span></span></summary><div></div></details>' : ''}
+        </section>`;
+      const view = {root,hot,page:0,selected:"",markerSet:null,camera:""};
+      root.addEventListener("change",e=>{
+        const key=e.target.dataset.wash;
+        if (!key) return;
+        if (key==="division") { control(view,"province").value=""; control(view,"tikina").value=""; }
+        if (key==="province") control(view,"tikina").value="";
+        view.page=0; update(view);
+      });
+      root.addEventListener("input",e=>{if(e.target.dataset.wash==="query"){view.page=0;update(view);}});
+      root.addEventListener("click",e=>{
+        const target=e.target.closest("[data-wash-site],[data-wash-page],[data-wash-open]");
+        if (!target) return;
+        if (target.hasAttribute("data-wash-site")) { view.selected=target.dataset.washSite; update(view); view.root.querySelector(".wash-detail").scrollIntoView({block:"nearest"}); }
+        if (target.hasAttribute("data-wash-page")) { view.page+=Number(target.dataset.washPage); update(view); view.root.querySelector(".wash-registry").scrollIntoView({block:"nearest"}); }
+        if (target.hasAttribute("data-wash-open")) {
+          const hotspot=views[0]; hotspot.root.querySelectorAll("[data-wash]").forEach(input=>input.value="");
+          hotspot.selected=target.dataset.washOpen; hotspot.page=0; api.openHotspots();
+        }
+      });
+      return view;
+    }
+    function control(view,key) { return view.root.querySelector(`[data-wash="${key}"]`); }
+    function options(view,key,all,items) {
+      const select=control(view,key), prev=select.value;
+      const list=items.map(x=>Array.isArray(x)?x:[x,x]);
+      const html=`<option value="">${all}</option>`+list.map(([v,n])=>`<option value="${esc(v)}">${esc(n)}</option>`).join("");
+      if(select.innerHTML!==html) select.innerHTML=html;
+      select.value=list.some(([v])=>v===prev)?prev:"";
+    }
+    function diaryFilters(view,activity) {
+      return (!control(view,"sector").value || control(view,"sector").value===activity["UNICEF Unit*"]) &&
+        (!control(view,"status").value || control(view,"status").value===activity["Implementation Status*"]);
+    }
+    function rowButtons(sites) {
+      return sites.map(s=>`<li><button type="button" class="wash-site-pick" data-wash-site="${esc(s.id)}">${esc(s.name)}</button> <small>${esc(areaLabel(s))}</small></li>`).join("");
+    }
+    function markers(view,sites) {
+      const canvas=view.root.querySelector(".wash-canvas");
+      if (!window.L) {canvas.textContent="Map unavailable. Browse the assessment register below."; return;}
+      const L=window.L;
+      if (!view.map) {
+        view.map=L.map(canvas,{scrollWheelZoom:false}).setView([-17.6,178.25],7);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',maxZoom:19}).addTo(view.map);
+        view.layer=L.layerGroup().addTo(view.map);
+        if (typeof ResizeObserver !== "undefined") new ResizeObserver(()=>view.map.invalidateSize({pan:false})).observe(canvas);
+      }
+      view.map.invalidateSize({pan:false});
+      const groups=new Map();
+      const bucket = (s,key) => {
+        const id=s.pin.join(",")+"|"+key;
+        if(!groups.has(id)) groups.set(id,{pin:s.pin,type:s.type,sites:[]});
+        groups.get(id).sites.push(s);
+      };
+      sites.filter(s=>s.pin).forEach(s=>bucket(s,s.type));
+      const signature=JSON.stringify([...groups].map(([k,g])=>[k,g.sites.map(s=>[s.id,s.records,s.precision])]));
+      if (view.camera===signature) return;
+      view.camera=signature; view.layer.clearLayers();
+      const offset = {community:[-13,-11],school:[13,-11],health:[-13,11],household:[13,11]};
+      for(const {pin,type,sites:group} of groups.values()) {
+        const [dx,dy] = group.every(s=>s.precision==="Approved exact point") ? [0,0] : offset[type];
+        const title = `${TYPES[type][0]} · ${type==="household" ? group.reduce((sum,s)=>sum+s.records,0)+" assessment records" : group.length+" assessed "+(group.length===1?"site":"sites")}`;
+        const icon=L.divIcon({className:"wash-map-symbol",iconSize:[35,35],iconAnchor:[17-dx,17-dy],html:`<span class="wash-pin wash-${type}">${TYPES[type][1]}${group.length>1 && type!=="household" ? `<small>${group.length}</small>` : ""}</span>`});
+        const marker=L.marker(pin,{icon,title,alt:title}).addTo(view.layer);
+        if(group.length===1) marker.on("click",()=>{view.selected=group[0].id;update(view);});
+        else marker.bindPopup(`<strong>${esc(title)}</strong><ul class="wash-popup-list">${rowButtons(group)}</ul>`,{maxHeight:225});
+      }
+      if(groups.size) view.map.fitBounds([...groups.values()].map(g=>g.pin),{padding:[34,34],maxZoom:11});
+      else view.map.setView([-17.6,178.25],7);
+    }
+    function detail(view,site) {
+      if(!site) return '<p class="section-kicker">SELECTED LOCATION</p><h3>No selected location</h3><p>Choose a marker or a row when assessment sites are available.</p>';
+      const listed=site.activities.filter(a=>diaryFilters(view,a));
+      const rows=listed.map(a=>`<li><div><strong>${esc(a["UNICEF Unit*"]||"Sector not reported")}</strong><span class="wash-activity-status wash-status-${activityStatus(a["Implementation Status*"])}">${esc(a["Implementation Status*"]||"Status not reported")}</span></div><p>${esc(a["Activity Title*"]||"Untitled activity")}</p><small>${esc(a["El Niño Phase*"]||"Phase not reported")} · ${esc(a["Activity Type*"]||"Type not reported")} · ${esc(api.date(a["Activity Date*"]))}</small>${a["Entry ID"]?`<button class="wash-site-pick" type="button" data-entry="${esc(a["Entry ID"])}">View diary entry</button>`:""}</li>`).join("");
+      const findings=[...site.findings].map(f=>`<li>${esc(f)}</li>`).join("");
+      return `<p class="section-kicker">SELECTED LOCATION</p><h3>${esc(site.name)}</h3><p>Fiji · ${esc(areaLabel(site))}</p>
+        <div class="wash-tags"><span class="wash-priority wash-${site.priority}">${site.type==="household" ? "Highest priority: " : ""}${label(site.priority)}</span><span>${esc(TYPES[site.type][0])}</span><span>${esc(site.precision)}</span></div>
+        ${site.type==="household" ? `<p>${fmt.format(site.records)} assessment records in this area (${fmt.format(site.priorityRecords)} urgent or high). No household-level details or diary links are displayed.</p>` :
+        `<details ${findings?"open":""}><summary>WASH assessment findings</summary>${findings?`<ul>${findings}</ul>`:"<p>No findings recorded.</p>"}</details>
+        <h4>Matched Activity Diary entries</h4>${rows?`<ul class="wash-activities">${rows}</ul>`:`<p>${site.activities.length ? "No matched entries for these diary filters." : esc(matchLabel(site))+"."}</p>`}`}
+        ${view.hot ? "" : `<button class="wash-site-pick" type="button" data-wash-open="${esc(site.id)}">Open in WASH Hotspots</button>`}`;
+    }
+    function update(view) {
+      if (!active(view)) return;
+      const diary = api.getDiary();
+      if (!model || currentDiary!==diary) {model=build(rows,diary);currentDiary=diary;}
+      const sites=model.sites;
+      const f=key=>control(view,key)?.value||"";
+      options(view,"division","All divisions",values(sites.map(s=>s.division)));
+      const divSites=sites.filter(s=>!f("division")||s.division===f("division"));
+      options(view,"province","All provinces",values(divSites.map(s=>s.province)));
+      const provSites=divSites.filter(s=>!f("province")||s.province===f("province"));
+      options(view,"tikina","All tikina",values(provSites.map(s=>s.tikina)));
+      options(view,"type","All site types",Object.entries(TYPES).map(([key,[value]])=>[key,value]));
+      options(view,"priority","All priorities", [["urgent","Urgent"],["high","High"],["verify","Verify"]]);
+      options(view,"sector","All diary sectors",values(diary.filter(a=>normalize(a["Country*"])==="fiji").map(a=>a["UNICEF Unit*"])));
+      options(view,"status","All diary statuses",values(diary.filter(a=>normalize(a["Country*"])==="fiji").map(a=>a["Implementation Status*"])));
+      if(view.hot) options(view,"followup","All locations",[["missing","No matched diary update"],["unmapped","Unmapped locations"],["verify","Verify priority"]]);
+      const q=normalize(f("query"));
+      const p=f("priority");
+      const scope=provSites.filter(s=>(!f("tikina")||s.tikina===f("tikina"))&&(!f("type")||s.type===f("type"))&&(!p||(s.type==="household" ? s.byPriority[p] : s.priority===p))&&(!q||normalize(s.name+" "+areaLabel(s)).includes(q)))
+        .map(s=>p&&s.type==="household"?{...s,priority:p,records:s.byPriority[p],priorityRecords:p==="verify"?0:s.byPriority[p]}:s);
+      const filtered=scope.filter(s=>((!f("sector")&&!f("status"))||s.activities.some(a=>diaryFilters(view,a))) &&
+        (f("followup")==="missing" ? api.diaryReady()&&s.type!=="household"&&!s.activities.length : f("followup")==="unmapped" ? !s.pin : f("followup")==="verify" ? s.priority==="verify" : true));
+      const k=kpis(scope);
+      const note=state==="error" ? (everLoaded?"Assessment refresh failed · showing last loaded results.":"WASH assessment unavailable. Check the Google Sheet connection and select Refresh.") :
+        state==="loading" ? "Connecting to the Fiji WASH assessment…" : !model.validRows ? "The assessment tab contains no recognized priority records." :
+        `${fmt.format(model.validRows)} source assessment records loaded · ${!api.diaryReady() ? "waiting for the Activity Diary" : !model.named ? "no Fiji diary entries name a site yet" : fmt.format(model.named)+" Fiji diary entries name a site or ID"}.`;
+      view.root.querySelector(".wash-connection").textContent=note;
+      if(view.hot) view.root.querySelector(".wash-kpis").innerHTML=Object.entries({
+        community:"Priority communities / villages",school:"Priority schools",health:"Priority health facilities",household:"Priority household records",verify:"Locations to verify"
+      }).map(([key,name])=>`<article><span>${name}</span><strong>${everLoaded ? fmt.format(k[key]) : "—"}</strong><small>${key==="verify"?"Verify · not counted as priority":key==="household"?"Urgent or high · assessment rows":"Urgent or high · distinct sites"}</small></article>`).join("");
+      const site=filtered.find(s=>s.id===view.selected)||filtered[0];
+      view.selected=site?.id||"";
+      view.root.querySelector(".wash-detail").innerHTML=detail(view,site);
+      const start=Math.max(0,Math.min(view.page,Math.ceil(filtered.length/15)-1));
+      view.page=start;
+      view.root.querySelector(".wash-count").textContent=`${fmt.format(filtered.length)} locations / household area groups`;
+      view.root.querySelector(".wash-list").innerHTML=filtered.length?`<table><thead><tr><th>Location</th><th>Province / Tikina</th><th>Priority</th><th>Diary coverage</th><th>Map precision</th></tr></thead><tbody>${filtered.slice(start*15,start*15+15).map(s=>`<tr><td><button class="wash-site-pick" type="button" data-wash-site="${esc(s.id)}" aria-pressed="${String(s===site)}">${esc(s.name)}</button><small>${esc(TYPES[s.type][0])}</small></td><td>${esc([s.province,s.tikina].filter(Boolean).join(" / ")||"Not recorded")}</td><td><span class="wash-priority wash-${s.priority}">${label(s.priority)}</span></td><td>${esc(matchLabel(s))}</td><td>${esc(s.precision)}</td></tr>`).join("")}</tbody></table>`:'<p class="wash-empty">No locations to show for these filters.</p>';
+      view.root.querySelector(".wash-pager").innerHTML=filtered.length>15?`<button type="button" data-wash-page="-1" ${start===0?"disabled":""}>Previous</button><span>Page ${start+1} of ${Math.ceil(filtered.length/15)}</span><button type="button" data-wash-page="1" ${(start+1)*15>=filtered.length?"disabled":""}>Next</button>`:"";
+      if(view.hot){
+        view.root.querySelector(".wash-review summary span").textContent=`(${model.needsReview.length})`;
+        view.root.querySelector(".wash-review > div").innerHTML=model.needsReview.length?`<ul>${model.needsReview.map(({row,reason})=>`<li>${esc(reason)} · ${esc(row["UNICEF Unit*"]||"Sector not reported")}${row["Entry ID"]?` · <button type="button" class="wash-site-pick" data-entry="${esc(row["Entry ID"])}">Review diary entry</button>`:""}</li>`).join("")}</ul>`:"<p>No unconfirmed diary links to review.</p>";
+      }
+      markers(view,filtered);
+    }
+    const render = () => views.forEach(update);
+    async function refresh() {
+      if(request) return request;
+      request=(async()=>{
+        try {
+          if (!api.settings.dataUrl) throw Error("No WASH assessment connection configured");
+          const result=await api.read({...api.settings,signal:AbortSignal.timeout(12000)},REQUIRED);
+          rows=result;model=null;everLoaded=true;state="ok";
+        } catch(error) {state="error";console.warn("Fiji WASH assessment:",error.message);}
+        finally {request=null;render();}
+      })();
+      return request;
+    }
+    return {refresh,render};
+  }
+
+  const api = {mount,build,kpis,SITE_FIELD,REQUIRED,activityStatus};
+  if (typeof module !== "undefined" && module.exports) module.exports=api;
+  else window.WashHotspots=api;
+})();

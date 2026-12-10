@@ -1,13 +1,19 @@
+const OPTIONAL_ACTIVITY_FIELDS = [WashHotspots.SITE_FIELD, "Site ID", "Admin 1", "Admin 2", "Admin 3"];
 const FIELD_ORDER = [
   "Entry ID", "Activity Date*", "Reporting Month", "UNICEF Unit*", "Country*",
   "Location / Admin Area", "El Niño Phase*", "Activity Type*", "Activity Title*",
   "What Was Done?*", "Result / Output", "People Reached (Total)", "Children Reached",
   "Partners", "Implementation Status*", "Funding Used (USD)", "Challenges", "Next Step",
-  "Evidence Link", "Focal Point*", "Submission Date*"
+  "Evidence Link", "Focal Point*", "Submission Date*", ...OPTIONAL_ACTIVITY_FIELDS
 ];
 const FIELD_ALIASES = {
   "UNICEF Unit*": ["UNICEF Sector*", "UNICEF Sectors*", "UNICEF Unit / Sector*"],
-  "Submission Date*": ["Reporting Date", "Reporting Date*", "Date Reported", "Date Reported*"]
+  "Submission Date*": ["Reporting Date", "Reporting Date*", "Date Reported", "Date Reported*"],
+  [WashHotspots.SITE_FIELD]: ["Community/School/HCF", "Community/School/Health Facility Name"],
+  "Site ID": ["Facility ID","Location ID"],
+  "Admin 1": ["Division","Admin1"],
+  "Admin 2": ["Province","Admin2"],
+  "Admin 3": ["Tikina","Admin3"]
 };
 
 const COUNTRY_COORDS = {
@@ -46,19 +52,8 @@ let sectorPlanUpdatedAt = null;
 const $ = (id) => document.getElementById(id);
 const fmtNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const fmtUSD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-const fmtDate = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC"
-});
-
-const fmtFijiDate = new Intl.DateTimeFormat("en-GB", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "Pacific/Fiji"
-});
+const fmtDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const fmtFijiDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Pacific/Fiji" });
 const formatDateValue = value => {
   const date = new Date(value);
   return !value || Number.isNaN(date.getTime()) ? "Not reported" : fmtDate.format(date);
@@ -103,7 +98,7 @@ function normalizeActivity(raw) {
   activity["Funding Used (USD)"] = Number(activity["Funding Used (USD)"]) || 0;
   if (!activity["Reporting Month"] && activity["Activity Date*"]) {
     const monthDate = new Date(activity["Activity Date*"]);
-    if (!Number.isNaN(monthDate.getTime())) activity["Reporting Month"] = monthDate.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+    if (!Number.isNaN(monthDate.getTime())) activity["Reporting Month"] = monthDate.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
   }
   const coords = COUNTRY_COORDS[activity["Country*"]] || [raw.latitude, raw.longitude];
   activity.latitude = Number.isFinite(Number(raw.latitude)) ? Number(raw.latitude) : Number(coords?.[0]);
@@ -133,7 +128,7 @@ function parseExcelData(source, sourceDetails) {
     const accepted = [field,...(FIELD_ALIASES[field] || [])].map(canonicalHeader);
     return headers.findIndex(header => accepted.includes(canonicalHeader(header)));
   };
-  const missing = FIELD_ORDER.filter(field => sourceHeaderIndex(field) < 0);
+  const missing = FIELD_ORDER.filter(field => !OPTIONAL_ACTIVITY_FIELDS.includes(field) && sourceHeaderIndex(field) < 0);
   if (missing.length) throw new Error(`The source sheet is missing required field${missing.length === 1 ? "" : "s"}: ${missing.join(", ")}`);
 
   const activities = selected.rows.slice(selected.headerIndex + 1).map(row => Object.fromEntries(FIELD_ORDER.map(field => [field,row[sourceHeaderIndex(field)]])))
@@ -367,9 +362,11 @@ async function loadGoogleSheetsData() {
 }
 
 async function refreshData() {
+  if ($("refresh-button").disabled) return false;
   $("refresh-button").disabled = true;
   $("refresh-button").innerHTML = "<span>↻</span> Loading";
   supportingWorkbookPromise = null;
+  washHotspots.refresh();
   try {
     allActivities = config.mode === "google-sheets" ? await loadGoogleSheetsData() : await loadLocalData();
     if (config.mode === "google-sheets") {
@@ -1168,15 +1165,7 @@ function interventionList(rows) {
     const title = String(row["Activity Title*"] || "Intervention not titled").trim();
     const description = String(row["What Was Done?*"] || "No intervention details reported.").trim();
     const activityDateLabel = formatDateValue(row["Activity Date*"]);
-
-    return `<li>
-      <strong>${escapeHtml(title)}</strong>
-      <span>${escapeHtml(description)}</span>
-      <small class="sitrep-activity-meta">
-        <span><b>Activity date</b>${activityDateLabel}</span>
-        <span><b>Status</b>${escapeHtml(row["Implementation Status*"] || "Not reported")}</span>
-      </small>
-    </li>`;
+    return `<li><strong>${escapeHtml(title)}</strong><span>${escapeHtml(description)}</span><small class="sitrep-activity-meta"><span><b>Activity date</b>${activityDateLabel}</span><span><b>Status</b>${escapeHtml(row["Implementation Status*"] || "Not reported")}</span></small></li>`;
   });
   return `<ul class="sitrep-intervention-list">${items.join("")}</ul>`;
 }
@@ -1272,12 +1261,23 @@ function openDetail(entryId) {
 function renderAll() {
   renderKpis(); renderMonthly(); renderPhase(); renderRankBars("unit-bars",group("UNICEF Unit*")); renderRankBars("reach-bars",group("UNICEF Unit*","People Reached (Total)")); renderFollowup(); renderLatest(); renderTimeline(); renderRegister(); renderMap(); renderKeyMessages(); renderSectorPlan(); renderSitrep();
   if ($("view-coverage").classList.contains("active")) renderCoverage();
+  washHotspots.render();
+}
+function syncMapPanels() {
+  const sites = $("wash-map-mode").value === "sites";
+  $("wash-site-map").hidden = !sites;
+  $("country-map-content").hidden = sites;
+  if (!$("view-map").classList.contains("active")) return;
+  $("activity-filters").classList.toggle("hidden",sites);
+  if (sites) washHotspots.render();
+  else { initMap(); setTimeout(() => { if (!$("country-map-content").hidden) { map?.invalidateSize(); renderMap(); } },50); }
 }
 function switchView(name) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active",t.dataset.view === name));
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active",v.id === `view-${name}`));
-  $("activity-filters").classList.toggle("hidden",name === "sector-plan" || name === "coverage");
-  if (name === "map") { initMap(); setTimeout(() => { map?.invalidateSize(); renderMap(); },50); }
+  $("activity-filters").classList.toggle("hidden",["sector-plan","coverage","hotspots"].includes(name));
+  if (name === "map") syncMapPanels();
+  if (name === "hotspots") washHotspots.render();
   if (name === "coverage") renderCoverage();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -1300,6 +1300,12 @@ async function loadViewerCount() {
   }
 }
 
+const washHotspots = WashHotspots.mount({
+  get:$, read:fetchCsvRows, escape:escapeHtml, safeUrl:directUrl, date:formatDateValue,
+  settings:config.googleSheets?.washHotspots || {}, getDiary:()=>allActivities,
+  diaryReady:()=>!metadata.isDemo, openHotspots:()=>switchView("hotspots")
+});
+$("wash-map-mode").addEventListener("change",syncMapPanels);
 document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click",()=>switchView(tab.dataset.view)));
 document.querySelectorAll("[data-go-view]").forEach(button => button.addEventListener("click",()=>switchView(button.dataset.goView)));
 document.querySelectorAll("[data-activity-layout]").forEach(button => button.addEventListener("click",()=>{
