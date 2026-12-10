@@ -217,3 +217,8 @@ Exact household GPS is available **only for an authorized, access-controlled dep
 The WASH maps distinguish location type by symbol and assessment priority by color (red Urgent, orange High, blue Verify). Public household grid markers now group by Division, Province, Tikina, and priority separately. Each displayed group must meet the five-distinct-location threshold on its own. A grid marker is not a household GPS point or an administrative centroid. Co-located icons may be offset on screen so each can be selected. Small groups remain in the register.
 
 Select a marker to filter the register to its entries; select an entry in the popup to narrow further. Household row counts then reflect the selected cell, area and priority rather than the total for the area. Clear the map selection to restore the current dashboard filters. The protected exact-GPS option is unchanged.
+# v39 — restricted household cluster drill-down
+
+When an authorized HTTPS deployment is configured with the authenticated, same-origin `restrictedHouseholdDataUrl` CSV feed, household markers start as clusters. Select a cluster to zoom into its exact recorded GPS points. Selecting a point displays its coordinates, area, priority, and record count. Repeated coordinates show one point with a count; records with missing GPS stay in the register. **Collapse GPS points** returns to the cluster view. Cluster selection continues to filter the register.
+
+Public deployments do not expose individual GPS points or offer this drill-down. Keep the restricted setting blank on public sites and use only a cleared public feed. The ZIP does not contain raw household records.
