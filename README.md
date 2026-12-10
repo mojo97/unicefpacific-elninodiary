@@ -222,3 +222,8 @@ Select a marker to filter the register to its entries; select an entry in the po
 When an authorized HTTPS deployment is configured with the authenticated, same-origin `restrictedHouseholdDataUrl` CSV feed, household markers start as clusters. Select a cluster to zoom into its exact recorded GPS points. Selecting a point displays its coordinates, area, priority, and record count. Repeated coordinates show one point with a count; records with missing GPS stay in the register. **Collapse GPS points** returns to the cluster view. Cluster selection continues to filter the register.
 
 Public deployments do not expose individual GPS points or offer this drill-down. Keep the restricted setting blank on public sites and use only a cleared public feed. The ZIP does not contain raw household records.
+# v40 — map and register cross-filtering
+
+Clicking a map marker filters the register to its records. Selecting a register row isolates and zooms the map to that location or selected cluster. Clear the selection to restore the current dashboard filters. The legend includes the definitions for Urgent, High, and Verify.
+
+The access-controlled version adds an expandable row for each household assessment in a selected GPS cluster. A GPS point filters the individual assessment rows to that coordinate, and clicking a row's coordinate focuses the map there. Records at identical coordinates remain separate assessment rows but share a map pin. The public map still shows group totals only.

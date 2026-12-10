@@ -678,6 +678,15 @@ dialog::backdrop { background: rgba(4,20,31,.68); backdrop-filter: blur(3px); }
 .wash-marker-high { background:#a95107; }
 .wash-marker-verify { background:#2454a5; }
 .wash-priority-dot { width:13px; height:13px; border-radius:50%; display:inline-block; }
+.wash-priority-definitions { margin:12px 0; display:grid; gap:6px; font-size:13px; }
+.wash-priority-definitions div { display:grid; grid-template-columns:78px 1fr; gap:6px; }
+.wash-priority-definitions dt { display:flex; align-items:center; gap:6px; font-weight:700; }
+.wash-priority-definitions dd { margin:0; }
+.wash-household-register { overflow:auto; margin-top:16px; }
+.wash-household-register h4 { margin:0 0 8px; }
+.wash-household-register table { width:100%; border-collapse:collapse; }
+.wash-household-register th,.wash-household-register td { text-align:left; vertical-align:top; padding:9px; border-bottom:1px solid #d7e4ed; }
+.wash-household-register summary { cursor:pointer; font-weight:650; }
 .wash-marker-filter:not([hidden]) { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; background:#e6f4fa; border-radius:8px; padding:10px 12px; margin:8px 0; font-size:14px; }
 .wash-map-symbol small { position:absolute; left:18px; top:-7px; font-size:10px; background:#fff; color:#092e44; border-radius:10px; padding:0 4px; border:1px solid #a9c2d2; }
 .wash-popup-list { max-height:180px; overflow:auto; padding-left:18px; }

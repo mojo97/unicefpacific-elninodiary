@@ -10,6 +10,11 @@
     community:["Community / village","●"], school:["School","S"], health:["Health facility","+"], household:["Household assessments","H"]
   };
   const PRIORITY = {urgent:3,high:2,verify:1};
+  const PRIORITY_DEFINITION = {
+    urgent:"No water reported, with borehole or rainwater dependence.",
+    high:"Borehole or rainwater dependence and reported water stress.",
+    verify:"Water stress is reported, but borehole or rainwater dependence is not established."
+  };
   const byName = (a,b) => a.localeCompare(b,undefined,{numeric:true});
   const values = array => [...new Set(array.filter(Boolean))].sort(byName);
   const get = (row, ...aliases) => {
@@ -121,14 +126,25 @@
       markerScoped:true
     });
   }
+  function restrictMarkers(groups, siteId, groupId) {
+    if(!siteId) return groups;
+    return new Map([...groups].flatMap(([id,g])=>{
+      if(groupId&&id!==groupId)return [];
+      const sites=g.sites.filter(({site})=>site.id===siteId);
+      return sites.length?[[id,{...g,sites,count:sites.reduce((sum,item)=>sum+item.count,0)}]]:[];
+    }));
+  }
+  function clusterAssessmentRows(group) {
+    return (group?.points||[]).flatMap(({pin,assessments})=>(assessments||[]).map(assessment=>({...assessment,pin})));
+  }
   function exactPlacements(points) {
     const bands={all:new Map(),urgent:new Map(),high:new Map(),verify:new Map()};
-    for(const {point,priority} of points) {
+    for(const {point,priority,assessment} of points) {
       if(!point) continue;
       for(const band of ["all",priority]) {
         const key=point.join(","), cells=bands[band], current=cells.get(key);
-        if(current) current.count++;
-        else cells.set(key,{pin:point,count:1,kind:"exact"});
+        if(current) {current.count++;if(assessment)current.assessments.push(assessment);}
+        else cells.set(key,{pin:point,count:1,kind:"exact",assessments:assessment?[assessment]:[]});
       }
     }
     return Object.fromEntries(Object.entries(bands).map(([band,cells])=>[band,[...cells.values()]]));
@@ -169,7 +185,13 @@
         if (PRIORITY[priority] >= PRIORITY.high) site.priorityRecords++;
         const sources=assessmentLabels(src);
         for (const source of sources) site.sources.add(source);
-        if (type === "household") { site.points.push({point:coord(row),priority}); continue; }
+        if (type === "household") {
+          site.points.push({point:coord(row),priority,...(exactHouseholds?{assessment:{
+            key:validRows,type:src||"Household",priority,
+            findings:get(row,"Survey findings","Assessment findings")
+          }}:{})});
+          continue;
+        }
         site.names.add(normalize(name));
         site.names.add(nameKey);
         if (siteId) site.siteIds.add(normalize(siteId));
@@ -266,10 +288,10 @@
         <div class="wash-filters">${select("division","Division (Admin 1)")}${select("province","Province (Admin 2)")}${select("tikina","Tikina (Admin 3)")}${select("type","Site type")}${select("priority","Assessment priority")}${select("sector","Diary sector")}${select("status","Diary status")}${hot ? select("followup","Follow-up") : ""}${search()}</div>
         <div class="wash-layout"><section class="wash-map-panel"><div class="wash-canvas" aria-label="Fiji assessment and activity site map"></div>
         <div class="wash-legend">${Object.entries(TYPES).map(([type,[name,symbol]])=>`<span><i class="wash-pin wash-${type}" aria-hidden="true">${symbol}</i>${name}</span>`).join("")}</div>
-        <div class="wash-legend" aria-label="Assessment priority">${Object.keys(PRIORITY).map(p=>`<span><i class="wash-priority-dot wash-marker-${p}" aria-hidden="true"></i>${label(p)}</span>`).join("")}</div>
+        <dl class="wash-priority-definitions" aria-label="Assessment priority">${Object.keys(PRIORITY).map(p=>`<div><dt><i class="wash-priority-dot wash-marker-${p}" aria-hidden="true"></i>${label(p)}</dt><dd>${PRIORITY_DEFINITION[p]}</dd></div>`).join("")}</dl>
         <p class="wash-caption">${exactFeed?"Select a household cluster to zoom in to its recorded GPS points. Records without usable GPS remain in the register.":"Household pins show approximate GPS grid cells, grouped separately by area and priority. Individual GPS points are available only on the restricted map."} Select a marker to filter the register.</p></section>
         <aside class="wash-detail" aria-live="polite"></aside></div>
-        <section class="wash-registry"><div class="wash-section-head"><div><p class="section-kicker">ASSESSMENT REGISTER</p><h3>Priority locations and follow-up</h3></div><span class="wash-count" aria-live="polite"></span></div><div class="wash-marker-filter" hidden></div><div class="wash-list"></div><div class="wash-pager"></div>
+        <section class="wash-registry"><div class="wash-section-head"><div><p class="section-kicker">ASSESSMENT REGISTER</p><h3>Priority locations and follow-up</h3></div><span class="wash-count" aria-live="polite"></span></div><div class="wash-marker-filter" hidden></div><div class="wash-list"></div><div class="wash-pager"></div><div class="wash-household-register" hidden></div>
         ${hot ? '<details class="wash-review"><summary>Diary links needing review <span></span></summary><div></div></details>' : ''}
         </section>`;
       const view = {root,hot,page:0,selected:"",markerSelection:null,camera:""};
@@ -278,26 +300,39 @@
         if (!key) return;
         if (key==="division") { control(view,"province").value=""; control(view,"tikina").value=""; }
         if (key==="province") control(view,"tikina").value="";
-        view.markerSelection=null; view.page=0; update(view);
+        view.markerSelection=null; view.tableSite=""; view.gpsPoint=null; view.page=0; update(view);
       });
-      root.addEventListener("input",e=>{if(e.target.dataset.wash==="query"){view.markerSelection=null;view.page=0;update(view);}});
+      root.addEventListener("input",e=>{if(e.target.dataset.wash==="query"){view.markerSelection=null;view.tableSite="";view.gpsPoint=null;view.page=0;update(view);}});
       root.addEventListener("click",e=>{
-        const target=e.target.closest("[data-wash-site],[data-wash-page],[data-wash-open],[data-wash-clear-marker],[data-wash-collapse-gps],[data-wash-expand-gps]");
+        const target=e.target.closest("[data-wash-site],[data-wash-page],[data-wash-open],[data-wash-clear-marker],[data-wash-collapse-gps],[data-wash-expand-gps],[data-wash-point],[data-wash-clear-point]");
         if (!target) return;
         if(target.hasAttribute("data-wash-collapse-gps") || target.hasAttribute("data-wash-expand-gps")) {
-          if(view.markerSelection) { view.markerSelection.expanded=target.hasAttribute("data-wash-expand-gps"); update(view); }
+          if(view.markerSelection) { view.markerSelection.expanded=target.hasAttribute("data-wash-expand-gps");view.gpsPoint=null;update(view); }
           return;
         }
-        if (target.hasAttribute("data-wash-clear-marker")) { view.markerSelection=null; view.page=0; view.map?.closePopup(); update(view); view.root.querySelector(".wash-registry").scrollIntoView({block:"nearest"}); }
+        if(target.hasAttribute("data-wash-point") || target.hasAttribute("data-wash-clear-point")) {
+          if(exactFeed&&view.markerSelection) {
+            view.gpsPoint=target.hasAttribute("data-wash-point")?target.dataset.washPoint:null;
+            view.markerSelection.expanded=true; update(view);
+            if(view.gpsPoint) {
+              const selected=view.gpsMarkers?.get(view.gpsPoint);
+              if(selected){view.map.setView(selected.getLatLng(),17,{animate:false});selected.openPopup();}
+              view.root.querySelector(".wash-canvas").scrollIntoView({block:"nearest"});
+            }
+          }
+          return;
+        }
+        if (target.hasAttribute("data-wash-clear-marker")) { view.markerSelection=null; view.tableSite=""; view.gpsPoint=null;view.page=0; view.map?.closePopup(); update(view); view.root.querySelector(".wash-registry").scrollIntoView({block:"nearest"}); }
         if (target.hasAttribute("data-wash-site")) {
           view.selected=target.dataset.washSite;
+          view.tableSite=view.selected;view.gpsPoint=null;view.page=0;
           if(target.dataset.washMarker) { view.markerSelection={...view.markerSelection,key:target.dataset.washMarker,siteId:view.selected}; view.page=0; }
-          update(view); view.root.querySelector(target.dataset.washMarker?".wash-registry":".wash-detail").scrollIntoView({block:"nearest"});
+          update(view); view.root.querySelector(target.dataset.washMarker?".wash-registry":".wash-canvas").scrollIntoView({block:"nearest"});
         }
         if (target.hasAttribute("data-wash-page")) { view.page+=Number(target.dataset.washPage); update(view); view.root.querySelector(".wash-registry").scrollIntoView({block:"nearest"}); }
         if (target.hasAttribute("data-wash-open")) {
           const hotspot=views[0]; hotspot.root.querySelectorAll("[data-wash]").forEach(input=>input.value="");
-          hotspot.markerSelection=null; hotspot.selected=target.dataset.washOpen; hotspot.page=0; api.openHotspots();
+          hotspot.markerSelection=null; hotspot.tableSite="";hotspot.gpsPoint=null;hotspot.selected=target.dataset.washOpen; hotspot.page=0; api.openHotspots();
         }
       });
       return view;
@@ -345,7 +380,7 @@
         marker.bindTooltip(esc(title));
         const expandable=Boolean(exactFeed&&groups.get(id).points?.length);
         marker.bindPopup(`<strong>${esc(title)}</strong><ul class="wash-popup-list">${rowButtons(group,id)}</ul>${expandable?"<p>Zooming to recorded household GPS points…</p>":""}`,{maxHeight:225});
-        marker.on("popupopen",()=>{view.markerSelection={key:id,expanded:expandable};view.selected=group[0].site.id;view.page=0;update(view);});
+        marker.on("popupopen",()=>{view.markerSelection={key:id,expanded:expandable};view.tableSite="";view.gpsPoint=null;view.selected=group[0].site.id;view.page=0;update(view);});
       }
       if(groups.size) view.map.fitBounds([...groups.values()].map(g=>g.pin),{padding:[34,34],maxZoom:11});
       else view.map.setView([-17.6,178.25],7);
@@ -358,6 +393,7 @@
       const wasExpanded=Boolean(view.gpsKey);
       view.gpsKey=key;
       view.gpsLayer.clearLayers();
+      view.gpsMarkers=new Map();
       if(!points.length) {
         if(wasExpanded&&view.gpsOverview) view.map.setView(view.gpsOverview.center,view.gpsOverview.zoom,{animate:false});
         view.gpsOverview=null;
@@ -370,9 +406,12 @@
         const title=`${label(group.priority)} · ${fmt.format(count)} household ${count===1?"record":"records"} at this GPS point`;
         const icon=window.L.divIcon({className:"wash-map-symbol",iconSize:[28,28],iconAnchor:[14,14],html:`<span style="display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:2px solid white;background:${color};color:white;font-weight:bold">${count===1?"H":fmt.format(count)}</span>`});
         const marker=window.L.marker(pin,{icon,zIndexOffset:1000}).addTo(view.gpsLayer);
+        const pointKey=pin.join(",");
+        view.gpsMarkers.set(pointKey,marker);
         marker.getElement()?.setAttribute("aria-label",title);
         marker.bindTooltip(esc(title));
         marker.bindPopup(`<strong>${esc(title)}</strong><p>${esc(areaLabel(group.sites[0].site))}</p><p>Latitude: ${esc(pin[0])}<br>Longitude: ${esc(pin[1]>180?pin[1]-360:pin[1])}</p>`);
+        marker.on("popupopen",()=>{view.gpsPoint=pointKey; update(view);});
       }
       view.map.fitBounds(points.map(p=>p.pin),{padding:[44,44],maxZoom:17,animate:false});
     }
@@ -388,7 +427,7 @@
         <div class="wash-tags"><span class="wash-priority wash-${site.priority}">${site.type==="household" ? "Highest priority: " : ""}${label(site.priority)}</span><span>${esc(TYPES[site.type][0])}</span><span>${esc(site.precision)}</span></div>
         <p><strong>Assessment type${sourceTypes.length>1?"s":""}:</strong> ${esc(sourceTypes.join(", ")||"Not recorded")}</p>
         ${matchingReports.length?`<ul>${matchingReports.map(item=>`<li>${renderSourceLink(item)}</li>`).join("")}</ul>`:""}
-        ${site.type==="household" ? `<p>${fmt.format(site.records)} assessment records ${site.markerScoped?"in this marker":"in this area"} (${fmt.format(site.priorityRecords)} urgent or high). No household-level details or diary links are displayed.</p>` :
+        ${site.type==="household" ? `<p>${fmt.format(site.records)} assessment records ${site.markerScoped?"in this marker":"in this area"} (${fmt.format(site.priorityRecords)} urgent or high). ${exactFeed?"Select a household cluster to see the individual assessment rows.":"This public register displays household totals; exact GPS and individual assessments require the restricted map."}</p>` :
         `<details ${findings?"open":""}><summary>WASH assessment findings</summary>${findings?`<ul>${findings}</ul>`:"<p>No findings recorded.</p>"}</details>
         <h4>Matched Activity Diary entries</h4>${rows?`<ul class="wash-activities">${rows}</ul>`:`<p>${site.activities.length ? "No matched entries for these diary filters." : esc(matchLabel(site))+"."}</p>`}`}
         ${view.hot ? "" : `<button class="wash-site-pick" type="button" data-wash-open="${esc(site.id)}">Open in WASH Hotspots</button>`}`;
@@ -426,11 +465,15 @@
         community:"Priority communities / villages",school:"Priority schools",health:"Priority health facilities",household:"Priority household records",verify:"Locations to verify"
       }).map(([key,name])=>`<article><span>${name}</span><strong>${everLoaded ? fmt.format(k[key]) : "—"}</strong><small>${key==="verify"?"Verify · not counted as priority":key==="household"?"Urgent or high · assessment rows":"Urgent or high · distinct sites"}</small></article>`).join("");
       const groups=markerGroups(mapSites), selectedGroup=groups.get(view.markerSelection?.key);
-      if(!selectedGroup) view.markerSelection=null;
-      const filtered=selectedGroup?markerRows(selectedGroup,view.markerSelection.siteId):mapSites;
+      if(!selectedGroup) {view.markerSelection=null;view.gpsPoint=null;}
+      if(view.tableSite&&!mapSites.some(s=>s.id===view.tableSite))view.tableSite="";
+      const selectedSite=mapSites.find(s=>s.id===view.tableSite);
+      const shownGroups=restrictMarkers(groups,view.tableSite,selectedGroup?.id);
+      const filtered=selectedGroup?markerRows(selectedGroup,view.markerSelection.siteId||view.tableSite):selectedSite?[selectedSite]:mapSites;
       const markerFilter=view.root.querySelector(".wash-marker-filter");
-      markerFilter.hidden=!selectedGroup;
+      markerFilter.hidden=!selectedGroup&&!selectedSite;
       markerFilter.innerHTML=selectedGroup?`<span><strong>Filtered by map selection</strong> · ${label(selectedGroup.priority)}${selectedGroup.type==="household"?" · "+esc(areaLabel(filtered[0]||selectedGroup.sites[0].site))+" · "+fmt.format(filtered.reduce((sum,s)=>sum+s.records,0))+" assessment records":""}</span> <button class="wash-site-pick" type="button" data-wash-clear-marker>Clear map selection</button>`:"";
+      if(!selectedGroup&&selectedSite) markerFilter.innerHTML=`<span><strong>Filtered by table selection</strong> · ${esc(selectedSite.type==="household"?areaLabel(selectedSite):selectedSite.name)}${shownGroups.size?"":" · No map pin available"}</span> <button class="wash-site-pick" type="button" data-wash-clear-marker>Clear selection</button>`;
       if(exactFeed&&selectedGroup?.points?.length) {
         markerFilter.insertAdjacentHTML("beforeend",view.markerSelection.expanded?
           `<span>${fmt.format(selectedGroup.points.length)} distinct GPS points</span><button class="wash-site-pick" type="button" data-wash-collapse-gps>Collapse GPS points</button>`:
@@ -444,11 +487,18 @@
       view.root.querySelector(".wash-count").textContent=`${fmt.format(filtered.length)} locations / household area groups`;
       view.root.querySelector(".wash-list").innerHTML=filtered.length?`<table><thead><tr><th>Location</th><th>Province / Tikina</th><th>Priority</th><th>Assessment records</th><th>Diary coverage</th><th>Map precision</th></tr></thead><tbody>${filtered.slice(start*15,start*15+15).map(s=>`<tr><td><button class="wash-site-pick" type="button" data-wash-site="${esc(s.id)}" aria-pressed="${String(s===site)}">${esc(s.name)}</button><small>${esc(TYPES[s.type][0])}</small></td><td>${esc([s.province,s.tikina].filter(Boolean).join(" / ")||"Not recorded")}</td><td><span class="wash-priority wash-${s.priority}">${label(s.priority)}</span></td><td>${fmt.format(s.records)}</td><td>${esc(matchLabel(s))}</td><td>${esc(s.precision)}</td></tr>`).join("")}</tbody></table>`:'<p class="wash-empty">No locations to show for these filters.</p>';
       view.root.querySelector(".wash-pager").innerHTML=filtered.length>15?`<button type="button" data-wash-page="-1" ${start===0?"disabled":""}>Previous</button><span>Page ${start+1} of ${Math.ceil(filtered.length/15)}</span><button type="button" data-wash-page="1" ${(start+1)*15>=filtered.length?"disabled":""}>Next</button>`:"";
+      const householdRegister=view.root.querySelector(".wash-household-register");
+      const assessmentRows=exactFeed&&view.markerSelection?.expanded?clusterAssessmentRows(selectedGroup):[];
+      const visibleRows=view.gpsPoint?assessmentRows.filter(row=>row.pin.join(",")===view.gpsPoint):assessmentRows;
+      householdRegister.hidden=!assessmentRows.length;
+      householdRegister.innerHTML=assessmentRows.length?`<h4>Individual household assessments · ${fmt.format(visibleRows.length)}</h4>${view.gpsPoint?'<button type="button" class="wash-site-pick" data-wash-clear-point>Show all assessments in this cluster</button>':""}
+        <table><thead><tr><th>Assessment</th><th>Priority</th><th>GPS point</th></tr></thead><tbody>
+        ${visibleRows.map(row=>`<tr><td><details><summary>Assessment ${fmt.format(row.key)}</summary><p>Type: ${esc(row.type)}</p><p>${esc(row.findings||"No assessment finding reported.")}</p></details></td><td>${label(row.priority)}</td><td><button type="button" class="wash-site-pick" data-wash-point="${esc(row.pin.join(","))}">${esc(row.pin[0])}, ${esc(row.pin[1]>180?row.pin[1]-360:row.pin[1])}</button></td></tr>`).join("")}</tbody></table>`:"";
       if(view.hot){
         view.root.querySelector(".wash-review summary span").textContent=`(${model.needsReview.length})`;
         view.root.querySelector(".wash-review > div").innerHTML=model.needsReview.length?`<ul>${model.needsReview.map(({row,reason})=>`<li>${esc(reason)} · ${esc(row["UNICEF Unit*"]||"Sector not reported")}${row["Entry ID"]?` · <button type="button" class="wash-site-pick" data-entry="${esc(row["Entry ID"])}">Review diary entry</button>`:""}</li>`).join("")}</ul>`:"<p>No unconfirmed diary links to review.</p>";
       }
-      markers(view,groups);
+      markers(view,shownGroups);
       drawExpandedGps(view,view.markerSelection?.expanded?selectedGroup:null);
     }
     const render = () => views.forEach(update);
@@ -475,7 +525,7 @@
     return {refresh,render};
   }
 
-  const api = {mount,build,kpis,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed,markerGroups,markerRows,restrictedHouseholdClusters};
+  const api = {mount,build,kpis,SITE_FIELD,REQUIRED,activityStatus,sourceLinks,sourceKey,householdPlacements,restrictedFeed,markerGroups,markerRows,restrictedHouseholdClusters,restrictMarkers,clusterAssessmentRows};
   if (typeof module !== "undefined" && module.exports) module.exports=api;
   else window.WashHotspots=api;
 })();
