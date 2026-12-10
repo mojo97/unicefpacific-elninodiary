@@ -464,7 +464,7 @@
       const sourceTypes=[...site.sources].sort(byName);
       const matchingReports=reportedSources.filter(report=>sourceTypes.some(type=>sourceKey(type)===report.key));
       return `<p class="section-kicker">SELECTED LOCATION</p><h3>${esc(site.name)}</h3><p>Fiji · ${esc(areaLabel(site))}</p>
-        <div class="wash-tags"><span class="wash-priority wash-${site.priority}">${site.type==="household" ? "Highest priority: " : ""}${label(site.priority)}</span><span>${esc(TYPES[site.type][0])}</span><span>${esc(site.precision)}</span></div>
+        <div class="wash-tags"><span class="wash-priority wash-${site.priority}">${site.type==="household" ? "Highest priority: " : ""}${label(site.priority)}</span><span>${esc(TYPES[site.type][0])}</span></div>
         <p><strong>Assessment type${sourceTypes.length>1?"s":""}:</strong> ${esc(sourceTypes.join(", ")||"Not recorded")}</p>
         ${matchingReports.length?`<ul>${matchingReports.map(item=>`<li>${renderSourceLink(item)}</li>`).join("")}</ul>`:""}
         ${site.type==="household" ? `<p>${fmt.format(site.records)} assessment records ${site.markerScoped?"in this marker":"in this area"} (${fmt.format(site.priorityRecords)} urgent or high). ${exactFeed?"Select a household cluster to see the individual assessment rows.":"This public register displays household totals; exact GPS and individual assessments require the restricted map."}</p>` :
