@@ -703,7 +703,10 @@ dialog::backdrop { background: rgba(4,20,31,.68); backdrop-filter: blur(3px); }
 .wash-map-symbol .wash-pin { width:32px; height:32px; border:2px solid #fff; box-shadow:0 1px 5px #18334e82; }
 .wash-legend .wash-pin { background:#41556c; }
 .wash-marker-urgent { background:#b91c2c; }
-.wash-marker-high { background:#a95107; }
+.wash-marker-high {
+  background: #FACC15;
+  color: #1F2937;
+}
 .wash-marker-verify { background:#2454a5; }
 .wash-priority-dot { width:13px; height:13px; border-radius:50%; display:inline-block; }
 .wash-priority-definitions { margin:12px 0; display:grid; gap:6px; font-size:13px; }
